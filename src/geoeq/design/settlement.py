@@ -30,15 +30,26 @@ from typing import Sequence, Union
 
 import numpy as np
 
-from geoeq.core.validation import check_positive, check_non_negative
+from geoeq.core.validation import (
+    check_positive, check_non_negative, check_range,
+)
 
 
 # -----------------------------------------------------------------
 # 1. Immediate / elastic settlement
 # -----------------------------------------------------------------
+def _flexible_corner_factor(m: float) -> float:
+    """Corner influence factor of a flexible rectangle, m = L/B >= 1.
+
+    Exact integral of Boussinesq's surface settlement over the rectangle.
+    """
+    r = np.sqrt(m ** 2 + 1)
+    return float((m * np.log((1 + r) / m) + np.log(m + r)) / np.pi)
+
+
 def settlement_immediate(
     q: float, B: float, Es: float, mu: float = 0.3,
-    Ip: float = None, shape: str = "rigid_square",
+    Ip: float = None, shape: str = "rigid_square", L: float = None,
 ) -> float:
     """Elastic (immediate) settlement under a uniformly loaded footing.
 
@@ -53,15 +64,19 @@ def settlement_immediate(
     Es : float
         Soil elastic modulus (kPa).
     mu : float
-        Poisson's ratio (-). Default 0.3.
+        Poisson's ratio (-), 0 to 0.5. Default 0.3.
     Ip : float, optional
         Influence factor. If None, picked from ``shape``.
     shape : str
         'rigid_square'  -> Ip = 0.88
         'rigid_circle'  -> Ip = 0.79
-        'flexible_centre' -> Ip = 1.12
-        'flexible_corner' -> Ip = 0.56
+        'flexible_centre' -> Ip = 1.12 for a square, more for L > B
+        'flexible_corner' -> Ip = 0.56 for a square, more for L > B
         'rigid_strip'   -> Ip = 2.0 (approx, depth-dependent)
+    L : float, optional
+        Footing length (m), for the flexible shapes. Default: L = B. The
+        shorter side is used as the width. Rigid shapes have no factor for
+        L > B here, so ``L`` raises ValueError with them; give ``Ip``.
 
     Reference
     ---------
@@ -69,16 +84,27 @@ def settlement_immediate(
     """
     check_positive(B, "B")
     check_positive(Es, "Es")
+    check_range(mu, "mu", 0.0, 0.5)
+    rigid = {"rigid_square": 0.88, "rigid_circle": 0.79, "rigid_strip": 2.0}
+    # Multiples of the corner factor: the centre is the corner of four
+    # rectangles of half the width.
+    flexible = {"flexible_centre": 2, "flexible_center": 2,
+                "flexible_corner": 1}
+    if L is not None:
+        check_positive(L, "L")
+        if Ip is not None or shape not in flexible:
+            raise ValueError("L only applies to the flexible shapes, "
+                             "and not together with Ip.")
+        B, L = min(B, L), max(B, L)
     if Ip is None:
-        table = {
-            "rigid_square": 0.88, "rigid_circle": 0.79,
-            "flexible_centre": 1.12, "flexible_center": 1.12,
-            "flexible_corner": 0.56, "rigid_strip": 2.0,
-        }
-        if shape not in table:
-            raise ValueError(
-                f"shape must be one of {list(table.keys())}, got {shape!r}.")
-        Ip = table[shape]
+        if shape in flexible:
+            m = 1.0 if L is None else L / B
+            Ip = flexible[shape] * _flexible_corner_factor(m)
+        elif shape in rigid:
+            Ip = rigid[shape]
+        else:
+            raise ValueError(f"shape must be one of "
+                             f"{[*rigid, *flexible]}, got {shape!r}.")
     return float(q * B * (1 - mu ** 2) / Es * Ip)
 
 
@@ -110,8 +136,7 @@ def settlement_primary(
     e0 : float
         Initial void ratio (-).
     H : float
-        Drainage path length (m) -- full layer thickness for one-way drainage
-        or half-thickness for two-way drainage; pass actual layer thickness.
+        Full thickness of the compressible layer (m), whatever the drainage.
     sigma0 : float
         Initial effective vertical stress (kPa) at mid-depth.
     delta_sigma : float
@@ -121,7 +146,10 @@ def settlement_primary(
     sigma_pc : float
         Preconsolidation pressure (kPa). Required for OC cases.
     kind : str
-        'NC', 'OC', or 'auto' (decide from sigma_pc).
+        'NC', 'OC', or 'auto' (NC or OC, decided from sigma_pc). 'OC' uses
+        regime 2 or 3 depending on the final stress. 'OC_below' and
+        'OC_cross' ask for one regime and raise ValueError if the final
+        stress does not fit it.
 
     Returns
     -------
@@ -140,17 +168,15 @@ def settlement_primary(
 
     sigma_f = sigma0 + delta_sigma
 
-    if kind.lower() == "auto":
-        if sigma_pc is None or sigma_pc <= sigma0:
-            kind = "NC"
-        elif sigma_f <= sigma_pc:
-            kind = "OC_below"
-        else:
-            kind = "OC_cross"
-    else:
-        kind = kind.upper()
+    requested, kind = kind, kind.lower()
+    if kind not in ("auto", "nc", "oc", "oc_below", "oc_cross"):
+        raise ValueError(
+            f"kind must be 'NC', 'OC', 'OC_below', 'OC_cross', or 'auto', "
+            f"got {requested!r}.")
+    if kind == "auto":
+        kind = "nc" if sigma_pc is None or sigma_pc <= sigma0 else "oc"
 
-    if kind == "NC":
+    if kind == "nc":
         return float(Cc * H / (1 + e0) * np.log10(sigma_f / sigma0))
 
     if Cr is None:
@@ -158,17 +184,19 @@ def settlement_primary(
     if sigma_pc is None:
         raise ValueError("sigma_pc is required for an OC analysis.")
 
-    if kind in ("OC_below", "OC"):
+    if sigma_pc < sigma0:
+        raise ValueError("sigma_pc must not be below sigma0 for an OC soil.")
+    regime = "oc_below" if sigma_f <= sigma_pc else "oc_cross"
+    if kind not in ("oc", regime):
+        raise ValueError(
+            f"kind={requested!r} does not fit: the final stress is "
+            f"{sigma_f:g} kPa and sigma_pc is {sigma_pc:g} kPa.")
+
+    if regime == "oc_below":
         return float(Cr * H / (1 + e0) * np.log10(sigma_f / sigma0))
-
-    if kind == "OC_cross":
-        S1 = Cr * H / (1 + e0) * np.log10(sigma_pc / sigma0)
-        S2 = Cc * H / (1 + e0) * np.log10(sigma_f / sigma_pc)
-        return float(S1 + S2)
-
-    raise ValueError(
-        f"kind must be 'NC', 'OC', 'OC_below', 'OC_cross', or 'auto', "
-        f"got {kind!r}.")
+    S1 = Cr * H / (1 + e0) * np.log10(sigma_pc / sigma0)
+    S2 = Cc * H / (1 + e0) * np.log10(sigma_f / sigma_pc)
+    return float(S1 + S2)
 
 
 # -----------------------------------------------------------------
@@ -249,7 +277,9 @@ def settlement_schmertmann(
         to one layer of depth 0 .. (2B or 4B). If sequence, must match ``layers``.
     layers : sequence of (top, bot) in metres below the footing.
         Optional. If None and ``Es`` is scalar, the function builds a
-        single-layer model spanning the full influence depth.
+        single-layer model spanning the full influence depth. The layers
+        must start at 0, follow each other without gaps or overlaps, and
+        reach the influence depth (2B, or 4B for a strip).
     Df : float
         Footing depth (m).
     sigma_v_at_base : float, optional
@@ -320,6 +350,19 @@ def settlement_schmertmann(
     Es_arr = np.atleast_1d(np.asarray(Es, dtype=float))
     if len(Es_arr) != len(layers):
         raise ValueError("Es and layers must have the same length.")
+    check_positive(Es_arr, "Es")
+    tol = 1e-6 * B
+    reached = 0.0
+    for top, bot in layers:
+        if abs(top - reached) > tol or bot <= top:
+            raise ValueError(
+                "layers must start at 0 and follow each other downwards "
+                "without gaps or overlaps.")
+        reached = bot
+    if reached < z_max - tol:
+        raise ValueError(
+            f"layers stop at {reached:g} m but the influence depth is "
+            f"{z_max:g} m. Add the soil below, or its settlement is missed.")
 
     # Integrate sum(Iz / Es * dz) exactly within each layer.
     integ = 0.0

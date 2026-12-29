@@ -83,12 +83,13 @@ def davisson(
     .. math::
 
         \Delta_{\text{offset}} = \frac{P \, L}{A \, E}
-            + 3.81 + \frac{D}{4.724}
+            + 3.81 + \frac{D}{120}
 
     Parameters
     ----------
     load : array_like
-        Applied loads (kN), monotonically increasing.
+        Applied loads (kN), in the order of the test. A falling load after
+        the peak may be included.
     settlement : array_like
         Corresponding pile-head settlements (mm).
     diameter : float
@@ -109,7 +110,7 @@ def davisson(
         ``'settlement_at_failure'`` : float
             Settlement at the failure load (mm).
         ``'elastic_compression_offset'`` : float
-            The fixed offset :math:`\Delta_0` (mm) = 3.81 + D/4.724.
+            The fixed offset :math:`\Delta_0` (mm) = 3.81 + D/120.
 
     Notes
     -----
@@ -141,11 +142,6 @@ def davisson(
     check_positive(length, "length")
     check_positive(area, "area")
     check_positive(elastic_modulus, "elastic_modulus")
-
-    # Sort by load
-    idx = np.argsort(Q)
-    Q = Q[idx]
-    s = s[idx]
 
     # Convert diameter mm -> inches for offset formula, then back to mm
     D_in = diameter / 25.4
@@ -407,12 +403,12 @@ def hansen_80(
     r"""
     Hansen's 80 %% Method (1963).
 
-    Plot :math:`\sqrt{\Delta / Q}` versus :math:`\Delta`.  At large
+    Plot :math:`\sqrt{\Delta} / Q` versus :math:`\Delta`.  At large
     settlements the relationship becomes linear:
 
     .. math::
 
-        \sqrt{\frac{\Delta}{Q}} = a \, \Delta + b
+        \frac{\sqrt{\Delta}}{Q} = a \, \Delta + b
 
     The ultimate capacity is:
 
@@ -426,9 +422,8 @@ def hansen_80(
 
         \Delta_u = \frac{b}{a}
 
-    The name "80 %% method" comes from the fact that at the ultimate
-    load the pile mobilises 80 %% of its capacity for any
-    settlement beyond :math:`\Delta_u`.
+    The name "80 %% method" comes from the shape of this curve: 80 %% of the
+    ultimate load is reached at one quarter of :math:`\Delta_u`.
 
     Parameters
     ----------
@@ -469,10 +464,10 @@ def hansen_80(
     Examples
     --------
     >>> from geoeq.site.pile_load import hansen_80
-    >>> Q = [100, 200, 400, 600, 800, 1000, 1200]
-    >>> s = [0.5, 1.2, 3.0, 5.5, 9.0, 14.0, 21.0]
+    >>> Q = [300, 500, 700, 800, 900, 960, 1000]
+    >>> s = [0.5, 1.4, 3.4, 5.0, 8.0, 12.0, 20.0]
     >>> res = hansen_80(Q, s)
-    >>> res['Qu_hansen'] > 0
+    >>> bool(980 < res['Qu_hansen'] < 1020)
     True
     """
     Q = np.asarray(load, dtype=float)
@@ -492,7 +487,7 @@ def hansen_80(
     if i0 < 0 or i1 > n or i0 >= i1:
         raise ValueError("Invalid start_index / end_index range.")
 
-    y = np.sqrt(s / Q)  # sqrt(mm / kN)
+    y = np.sqrt(s) / Q  # sqrt(mm) / kN
 
     x_fit = s[i0:i1]
     y_fit = y[i0:i1]
@@ -544,7 +539,7 @@ def fhwa_5_percent(
     Parameters
     ----------
     load : array_like
-        Applied loads (kN).
+        Applied loads (kN), in the order of the test.
     settlement : array_like
         Corresponding settlements (mm).
     diameter : float
@@ -554,7 +549,8 @@ def fhwa_5_percent(
     -------
     dict
         ``'Qu_fhwa'`` : float
-            Failure load (kN) at 5 %% diameter settlement.
+            Load (kN) when the settlement first reaches 5 %% of the
+            diameter, or ``nan`` if the readings do not cover it.
         ``'settlement_criterion'`` : float
             5 %% of diameter (mm).
 
@@ -580,18 +576,12 @@ def fhwa_5_percent(
 
     s_crit = 0.05 * diameter  # mm
 
-    idx = np.argsort(s)
-    Q_sorted = Q[idx]
-    s_sorted = s[idx]
-
-    if s_crit > s_sorted[-1]:
-        Qu = float("nan")
-    elif s_crit <= s_sorted[0]:
-        Qu = float(Q_sorted[0])
-    else:
-        from scipy.interpolate import interp1d
-        interp = interp1d(s_sorted, Q_sorted, kind="linear")
-        Qu = float(interp(s_crit))
+    Qu = float("nan")
+    for i in range(1, len(s)):
+        if s[i - 1] <= s_crit <= s[i]:
+            frac = (s_crit - s[i - 1]) / (s[i] - s[i - 1]) if s[i] > s[i - 1] else 0.0
+            Qu = float(Q[i - 1] + frac * (Q[i] - Q[i - 1]))
+            break
 
     return {
         "Qu_fhwa": Qu,

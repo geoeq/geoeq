@@ -71,8 +71,8 @@ class TestDeBeer:
 
 class TestHansen80:
     def test_basic(self):
-        Q = [100, 200, 400, 600, 800, 1000, 1200]
-        s = [0.5, 1.2, 3.0, 5.5, 9.0, 14.0, 21.0]
+        Q = [300, 500, 700, 800, 900, 960, 1000]
+        s = [0.5, 1.4, 3.4, 5.0, 8.0, 12.0, 20.0]
         res = hansen_80(Q, s)
         assert res["Qu_hansen"] > 0
         assert res["settlement_at_failure"] > 0

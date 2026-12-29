@@ -388,3 +388,366 @@ def test_uscs_fine_grained_low_plasticity(LL, PL, symbol):
 def test_uscs_silty_clayey_coarse_soils(gravel, sand, symbol, name):
     res = ge.classify_uscs(LL=20, PL=15, gravel=gravel, sand=sand, fines=30)
     assert res == {"symbol": symbol, "name": name}
+
+
+# --- Footings: which side is B ------------------------------------------------
+
+@pytest.mark.parametrize("method", ["terzaghi", "meyerhof", "hansen", "vesic"])
+@pytest.mark.parametrize("c, phi", [(0, 30), (20, 25), (50, 0)])
+def test_bearing_capacity_does_not_depend_on_side_names(method, c, phi):
+    a = ge.bearing_capacity(c, 18, 1, 4, phi, L=2, method=method)["q_u"]
+    b = ge.bearing_capacity(c, 18, 1, 2, phi, L=4, method=method)["q_u"]
+    assert a == pytest.approx(b)
+
+
+# --- Earth pressure -----------------------------------------------------------
+
+@pytest.mark.parametrize("H, phi, c, q", [
+    (5, 30, 20, 0), (6, 25, 15, 0), (6, 25, 15, 10), (8, 0, 25, 0),
+])
+def test_active_pressure_has_no_tension(H, phi, c, q):
+    gamma, K = 18.0, np.tan(np.radians(45 - phi / 2)) ** 2
+
+    def p(z):
+        return max(0.0, K * (q + gamma * z) - 2 * c * np.sqrt(K))
+
+    z0 = min(max((2 * c / np.sqrt(K) - q) / gamma, 0), H)  # tension depth
+    P = quad(p, z0, H)[0]
+    M = quad(lambda z: p(z) * (H - z), z0, H)[0]
+    res = ge.earth_pressure(gamma, H, phi, c=c, surcharge=q)
+    assert res["P_total"] == pytest.approx(P)
+    assert res["h_point"] == pytest.approx(M / P)
+    assert res["sigma_top"] >= 0
+
+
+def test_active_pressure_of_a_soil_that_stands_alone_is_zero():
+    # Critical height 4c/gamma = 11 m; tension depth 5.6 m > H
+    res = ge.earth_pressure(18, 5, 0, c=50)
+    assert res["P_total"] == 0
+
+
+def _trial_wedge(phi, delta, alpha):
+    """Largest wall force / (gamma H^2 / 2) over all plane wedges.
+
+    ``alpha`` positive: the top of the wall leans away from the backfill,
+    so the soil rests on the face. The wall is on the left.
+    """
+    phi, delta, alpha = np.radians([phi, delta, alpha])
+    rho = np.radians(np.linspace(1, 89, 200001))  # failure plane, horizontal
+    W = 1 / np.tan(rho) + np.tan(alpha)  # weight / (gamma H^2 / 2)
+    # Force triangle of W, P (wall) and R (failure plane).
+    P = W * np.sin(rho - phi) / np.cos(rho - phi - alpha - delta)
+    return P[W > 0].max()
+
+
+@pytest.mark.parametrize("alpha", [-10, 0, 10, 20])
+def test_coulomb_ka_wall_inclination_sign(alpha):
+    assert ge.Ka(30, delta=20, alpha=alpha, method="coulomb") == \
+        pytest.approx(_trial_wedge(30, 20, alpha), rel=1e-4)
+
+
+def test_rankine_rejects_wall_friction_and_inclination():
+    for f in (ge.Ka, ge.Kp):
+        with pytest.raises(ValueError, match="coulomb"):
+            f(30, delta=20)
+        with pytest.raises(ValueError, match="coulomb"):
+            f(30, alpha=10)
+
+
+@pytest.mark.parametrize("M", [100, 250, 390])
+def test_wall_bearing_pressure_balances_the_load(M):
+    V, B = 400.0, 2.0
+    res = ge.wall_bearing(V, M, B)
+    if res["within_kern"]:
+        force = (res["q_max"] + res["q_min"]) / 2 * B
+        moment = (res["q_max"] - res["q_min"]) * B ** 2 / 12
+    else:
+        contact = 2 * V / res["q_max"]
+        force = V
+        moment = V * (B / 2 - contact / 3)
+        assert contact < B
+    assert force == pytest.approx(V)
+    assert moment == pytest.approx(M)
+
+
+@pytest.mark.parametrize("M", [400, 600])
+def test_wall_bearing_resultant_outside_the_base(M):
+    with pytest.raises(ValueError, match="overturns"):
+        ge.wall_bearing(400, M, 2, q_ult=600)
+
+
+# --- Settlement ---------------------------------------------------------------
+
+@pytest.mark.parametrize("sigma_pc, mm", [
+    # by hand: 3/1.92 * (0.05 log(100/80) + 0.27 log(160/100)) = 93.68 mm
+    (100, 93.68),
+    # 3/1.92 * 0.05 * log(160/80) = 23.52 mm
+    (200, 23.52),
+])
+@pytest.mark.parametrize("kind", ["OC", "oc", "auto"])
+def test_oc_settlement_past_preconsolidation(sigma_pc, mm, kind):
+    S = ge.settlement_primary(Cc=0.27, Cr=0.05, e0=0.92, H=3, sigma0=80,
+                              delta_sigma=80, sigma_pc=sigma_pc, kind=kind)
+    assert S * 1000 == pytest.approx(mm, abs=0.01)
+
+
+def test_oc_settlement_explicit_regimes():
+    args = dict(Cc=0.27, Cr=0.05, e0=0.92, H=3, sigma0=80, delta_sigma=80)
+    S = ge.settlement_primary(**args, sigma_pc=100, kind="OC_cross")
+    assert S * 1000 == pytest.approx(93.68, abs=0.01)
+    S = ge.settlement_primary(**args, sigma_pc=200, kind="OC_below")
+    assert S * 1000 == pytest.approx(23.52, abs=0.01)
+    with pytest.raises(ValueError, match="does not fit"):
+        ge.settlement_primary(**args, sigma_pc=100, kind="OC_below")
+    with pytest.raises(ValueError, match="does not fit"):
+        ge.settlement_primary(**args, sigma_pc=200, kind="OC_cross")
+    with pytest.raises(ValueError, match="sigma_pc"):
+        ge.settlement_primary(**args, sigma_pc=60, kind="OC")
+
+
+@pytest.mark.parametrize("L", [1, 2, 5, 10])
+def test_flexible_rectangle_settlement(L):
+    # Boussinesq: w = q (1 - mu^2) / (pi E) * integral of dA / r. In polar
+    # coordinates from a corner the integral is that of the ray lengths.
+    def corner(b, l):
+        t = np.arctan2(l, b)
+        return (quad(lambda a: b / np.cos(a), 0, t)[0]
+                + quad(lambda a: l / np.sin(a), t, np.pi / 2)[0])
+
+    w_corner = 200 * (1 - 0.3 ** 2) / (np.pi * 10000) * corner(1, L)
+    w_centre = 200 * (1 - 0.3 ** 2) / (np.pi * 10000) * 4 * corner(0.5, L / 2)
+    for sides in (dict(B=1, L=L), dict(B=L, L=1)):
+        assert ge.settlement_immediate(
+            200, Es=10000, shape="flexible_corner", **sides) == \
+            pytest.approx(w_corner)
+        assert ge.settlement_immediate(
+            200, Es=10000, shape="flexible_centre", **sides) == \
+            pytest.approx(w_centre)
+
+
+def test_immediate_settlement_rejects_inputs_it_cannot_use():
+    with pytest.raises(ValueError, match="mu"):
+        ge.settlement_immediate(200, 2, 10000, mu=0.7)
+    with pytest.raises(ValueError, match="flexible"):
+        ge.settlement_immediate(200, 2, 10000, shape="rigid_square", L=4)
+    with pytest.raises(ValueError, match="flexible"):
+        ge.settlement_immediate(200, 2, 10000, Ip=1.5, L=4)
+
+
+@pytest.mark.parametrize("layers", [
+    [(0, 2)], [(0, 2), (3, 4)], [(0, 2), (1, 4)], [(1, 4)], [(2, 4), (0, 2)],
+])
+def test_schmertmann_layers_must_cover_the_influence_depth(layers):
+    with pytest.raises(ValueError, match="layers"):
+        ge.settlement_schmertmann(150, 2, [1e4] * len(layers), layers, Df=1)
+
+
+# --- Consolidation test -------------------------------------------------------
+
+LOADS = [50, 100, 200, 400, 800, 1600]
+VOIDS = [1.00, 0.98, 0.93, 0.80, 0.66, 0.52]
+
+
+@pytest.mark.parametrize("stress, e, Cr", [
+    # unloading at the end: 0.04 / log(1600/300)
+    (LOADS + [300], VOIDS + [0.56], 0.04 / np.log10(1600 / 300)),
+    # unload-reload loop from 400 to 100: 0.03 / log(4)
+    ([50, 100, 200, 400, 200, 100, 200, 400, 800, 1600],
+     [1.00, 0.98, 0.93, 0.80, 0.815, 0.83, 0.82, 0.795, 0.66, 0.52],
+     0.03 / np.log10(4)),
+])
+def test_unloading_does_not_disturb_the_virgin_line(stress, e, Cr):
+    res = ge.oedometer(stress, e)
+    assert res["Cc"] == pytest.approx(0.14 / np.log10(2))
+    assert res["Cr"] == pytest.approx(Cr)
+    assert ge.preconsolidation(stress, e)["pc"] == pytest.approx(
+        ge.preconsolidation(LOADS, VOIDS)["pc"])
+
+
+def _hyperbolic_curve(x, corner, width):
+    """Two straight limbs (slopes 0.04 and 0.40) joined by a hyperbola."""
+    u = x - np.log10(corner)
+    return 1.0 - 0.04 * x - 0.18 * (u + np.sqrt(u ** 2 + width ** 2))
+
+
+@pytest.mark.parametrize("corner", [80, 110, 150, 200])
+@pytest.mark.parametrize("width", [0.1, 0.2, 0.3])
+def test_preconsolidation_follows_casagrande(corner, width):
+    # Casagrande's construction on the continuous curve, by finite
+    # differences; the function only sees eight readings of it.
+    s = np.array([12.5, 25, 50, 100, 200, 400, 800, 1600])
+    x = np.linspace(np.log10(s[0]), np.log10(s[-1]), 20001)
+    y = _hyperbolic_curve(x, corner, width)
+    d1 = np.gradient(y, x)
+    d2 = np.gradient(d1, x)
+    i = np.argmax((-d2 / (1 + d1 ** 2) ** 1.5)[5:-5]) + 5
+    m, b = d1[-10], y[-10] - d1[-10] * x[-10]
+    pc = 10 ** ((y[i] - d1[i] / 2 * x[i] - b) / (m - d1[i] / 2))
+    e = _hyperbolic_curve(np.log10(s), corner, width)
+    assert ge.preconsolidation(s, e)["pc"] == pytest.approx(pc, rel=0.05)
+
+
+def test_preconsolidation_needs_a_bend():
+    with pytest.raises(ValueError, match="bend"):
+        ge.preconsolidation([50, 100, 200, 400], [1.0, 0.9, 0.8, 0.7])
+
+
+def _terzaghi_U(T):
+    M = np.pi / 2 * (2 * np.arange(500) + 1)
+    return 1 - np.sum(2 / M ** 2 * np.exp(-np.outer(T, M ** 2)), axis=1)
+
+
+@pytest.mark.parametrize("method, tol", [("log", 0.03), ("root", 0.05)])
+@pytest.mark.parametrize("true_cv", [0.01, 0.05, 0.2])
+@pytest.mark.parametrize("creep", [0.0, 0.08])
+@pytest.mark.parametrize("seating", [0.0, 0.1])
+def test_cv_recovers_the_theory(method, tol, true_cv, creep, seating):
+    # Readings made from Terzaghi's series, with secondary compression and a
+    # jump at the start that is not consolidation.
+    t = np.array([0.1, 0.25, 0.5, 1, 2, 4, 8, 15, 30, 60, 120, 240, 480, 1440])
+    T = true_cv * t
+    d = seating + _terzaghi_U(T) + creep * np.log10(1 + T)
+    res = ge.cv(np.r_[0, t], np.r_[0, d], method=method, H_dr=1.0)
+    assert res["cv"] == pytest.approx(true_cv, rel=tol)
+    assert res["d0"] == pytest.approx(seating, abs=0.02)
+
+
+def test_cv_rejects_readings_that_stop_too_early():
+    t = np.array([0.1, 0.25, 0.5, 1, 2, 4, 8])
+    d = _terzaghi_U(0.05 * t)
+    with pytest.raises(ValueError, match="flattens"):
+        ge.cv(t, d, method="log")
+    with pytest.raises(ValueError, match="90 %"):
+        ge.cv(t, d, method="root")
+
+
+def test_cv_plot_accepts_upper_case():
+    import matplotlib.pyplot as plt
+    t = np.array([0.1, 0.25, 0.5, 1, 2, 4, 8, 15, 30, 60, 120, 240])
+    assert ge.cv_plot(t, _terzaghi_U(0.05 * t), method="LOG")["cv"] == \
+        pytest.approx(0.05, rel=0.03)
+    plt.close("all")
+
+
+# --- Strength tests -----------------------------------------------------------
+
+def test_strength_line_with_negative_cohesion_is_refitted():
+    # Best line through the origin: tan(phi) = sum(s t) / sum(s^2) = 20/35
+    res = ge.direct_shear([50, 100, 150], [20, 55, 90])
+    assert res["c"] == 0
+    assert res["phi"] == pytest.approx(np.degrees(np.arctan(20 / 35)))
+    # Same check by brute force on q = p sin(phi)
+    s3, ds = np.array([50, 100, 200]), np.array([80, 200, 440])
+    p, q = s3 + ds / 2, ds / 2
+    phi = np.linspace(20, 45, 25001)
+    miss = ((q - np.outer(np.sin(np.radians(phi)), p)) ** 2).sum(axis=1)
+    for res in (ge.triaxial(s3, ds), ge.mohr_circle(s3 + ds, s3)):
+        assert res["c"] == 0
+        assert res["phi"] == pytest.approx(phi[miss.argmin()], abs=0.002)
+
+
+def test_strength_that_falls_with_stress_raises():
+    with pytest.raises(ValueError, match="negative friction"):
+        ge.direct_shear([50, 100, 150], [90, 55, 20])
+    with pytest.raises(ValueError, match="negative friction"):
+        ge.triaxial([50, 100, 200], [200, 150, 90])
+
+
+# --- Permeability, compaction, phase relations --------------------------------
+
+def test_permeability_plot_recovers_k():
+    import matplotlib.pyplot as plt
+    k, A, a, L = 0.02, 30.0, 1.5, 12.0
+    i = np.array([0.5, 1.0, 2.0])
+    assert ge.permeability_plot(k * i * A, i, A=A)["k"] == pytest.approx(k)
+    t = np.array([0, 60, 120, 240])
+    h = 100 * np.exp(-k * A * t / (a * L))  # solution of a dh/dt = -k A h / L
+    falling = dict(time_values=t, head_values=h, test_type="falling")
+    assert ge.permeability_plot(**falling, a=a, L=L, A=A)["k"] == \
+        pytest.approx(k)
+    # Without the specimen size there is a slope but no k
+    assert ge.permeability_plot(**falling)["k"] is None
+    with pytest.raises(ValueError, match="a, L and A"):
+        ge.permeability_plot(**falling, A=A)
+    plt.close("all")
+
+
+@pytest.mark.parametrize("gd", [
+    [16, 16.8, 17.55, 18.25],    # still rising at the last point
+    [18.25, 17.55, 16.8, 16],    # falling from the first point
+    [18, 17, 17, 18],            # a valley
+])
+def test_proctor_needs_a_peak_inside_the_data(gd):
+    with pytest.raises(ValueError, match="no peak"):
+        ge.proctor([8, 10, 12, 14], gd)
+
+
+def test_density_from_mass_and_volume_is_bulk_only():
+    assert ge.density(mass=200, volume=0.1) == pytest.approx(19.62, abs=0.01)
+    for kind in ("dry", "saturated", "submerged", "typo"):
+        with pytest.raises(ValueError, match="kind"):
+            ge.density(mass=200, volume=0.1, kind=kind)
+
+
+# --- Pile load tests ----------------------------------------------------------
+
+def test_hansen_80_recovers_its_own_criterion():
+    # Hansen's curve peaks at Qu, and carries 0.8 Qu at a quarter of the
+    # settlement: Q = Qu * 2 sqrt(x) / (1 + x) with x = s / su.
+    s = np.linspace(2, 20, 10)
+    x = s / 20.0
+    Q = 1000 * 2 * np.sqrt(x) / (1 + x)
+    assert np.interp(5, s, Q) == pytest.approx(800, rel=0.01)
+    res = ge.hansen_80(Q, s)
+    assert res["Qu_hansen"] == pytest.approx(1000)
+    assert res["settlement_at_failure"] == pytest.approx(20)
+
+
+def test_davisson_with_a_falling_load_after_the_peak():
+    res = ge.davisson([0, 500, 1000, 1500, 1400, 1300], [0, 1, 2, 4, 15, 40],
+                      diameter=300, length=12000, area=70686,
+                      elastic_modulus=30)
+    Q, s = res["Qu_davisson"], res["settlement_at_failure"]
+    # The point lies on the offset line and on the measured 1500-1400 branch
+    assert s == pytest.approx(Q * 12000 / (70686 * 30) + 3.81 + 300 / 120)
+    assert Q == pytest.approx(1500 - 100 * (s - 4) / 11)
+
+
+def test_fhwa_criterion_must_be_covered_by_the_readings():
+    assert np.isnan(ge.fhwa_5_percent([1000, 1500], [40, 60], 600)["Qu_fhwa"])
+    # First time at 30 mm, with unloading afterwards: halfway 1500-1600
+    Q = [0, 1000, 1500, 1600, 800, 0]
+    s = [0, 10, 20, 40, 36, 25]
+    assert ge.fhwa_5_percent(Q, s, 600)["Qu_fhwa"] == pytest.approx(1550)
+
+
+# --- Lefranc test -------------------------------------------------------------
+
+@pytest.mark.parametrize("L, D, H", [(0.5, 0.076, 2.0), (2.0, 0.1, 0.5)])
+def test_lefranc_matches_a_line_source(L, D, H):
+    # Point sources spread evenly over the cavity axis, each giving a head
+    # q / (4 pi k r); the head on the cavity wall at mid-height is H.
+    k = 3e-6
+    integral = quad(lambda z: 1 / np.hypot(z, D / 2), -L / 2, L / 2,
+                    points=[0])[0]
+    Q = 4 * np.pi * k * H * L / integral
+    assert ge.lefranc_test(Q, H, D, L) == pytest.approx(k)
+
+
+def test_lefranc_rejects_other_methods():
+    with pytest.raises(ValueError, match="constant_head"):
+        ge.lefranc_test(1e-5, 2, 0.076, 0.5, method="falling_head")
+
+
+# --- Liquefaction chart -------------------------------------------------------
+
+@pytest.mark.parametrize("Mw", [6.0, 7.5, 8.5])
+def test_liquefaction_chart_shades_where_the_factor_of_safety_is_low(Mw):
+    import matplotlib.pyplot as plt
+    ax = ge.liquefaction_chart(Mw=Mw, methods=["youd_2001"]).axes[0]
+    zone = ax.collections[0].get_paths()[0]
+    CRR = ge.liquefaction_crr(N160cs=15, method="youd_2001")["CRR"]
+    for CSR in (0.05, 0.10, 0.14, 0.18, 0.25, 0.35, 0.55):
+        FS = ge.liquefaction_fos(CSR=CSR, CRR=CRR, Mw=Mw)["FS"]
+        assert zone.contains_point((15, CSR)) == (FS < 1)
+    plt.close("all")

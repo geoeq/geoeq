@@ -51,6 +51,11 @@ def proctor(
         ``'gamma_d_max'`` : float — maximum dry unit weight (kN/m³).
         ``'coeffs'`` : ndarray — polynomial coefficients [a, b, c].
 
+    Raises
+    ------
+    ValueError
+        If the fitted curve has no peak within the tested water contents.
+
     References
     ----------
     Das (2021), Section 5.6; ASTM D698 / D1557.
@@ -81,16 +86,11 @@ def proctor(
     coeffs = np.polyfit(w, gd, 2)
     a, b, c = coeffs
 
-    if a >= 0:
-        # Parabola opens upward — no maximum; return the highest measured point
-        i_max = np.argmax(gd)
-        return {
-            "w_opt": float(w[i_max]),
-            "gamma_d_max": float(gd[i_max]),
-            "coeffs": coeffs,
-        }
-
-    w_opt = -b / (2.0 * a)
+    w_opt = -b / (2.0 * a) if a < 0 else np.nan
+    if not w.min() <= w_opt <= w.max():
+        raise ValueError(
+            "The compaction curve has no peak within the tested water "
+            "contents. More points are needed on both sides of the optimum.")
     gamma_d_max = float(np.polyval(coeffs, w_opt))
 
     return {

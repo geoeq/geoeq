@@ -9,10 +9,46 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed calls
+
+These raise an error or need a new input where they used to return a number:
+
+- `lefranc_test` needs the cavity length `L`; `H` is only the head.
+- `permeability_plot` returns `k` only with the specimen size (`A`, or `a`,
+  `L` and `A`). The fitted slope is in `slope`; without the size `k` is None.
+- `oedometer` and `preconsolidation` take the readings in test order.
+- `Ka` and `Kp`: `method="rankine"` (the default) rejects `delta` and `alpha`.
+- `cv` rejects readings that end too early, `proctor` a peak outside the
+  data, `preconsolidation` a curve without a bend, `settlement_schmertmann`
+  layers that do not cover the influence depth, `density(mass, volume)` any
+  kind but bulk, `wall_bearing` an eccentricity of B/2 or more, and
+  `direct_shear`, `triaxial` and `mohr_circle` a falling envelope.
+
 ### Fixed — recheck earlier results from these functions
 
 Unsafe before (capacity or safety was overestimated):
 
+- `bearing_capacity`: with B > L the long side was used in the width and
+  depth terms (up to 40 % too high). The shorter side is now the width.
+- `earth_pressure` with cohesion: the tension zone was subtracted from the
+  active force, which could even become negative. It now counts as zero.
+- `settlement_primary(kind="OC")`: used Cr beyond the preconsolidation
+  pressure (23.5 mm instead of 93.7 mm in one case). `"OC_below"` and
+  `"OC_cross"` always raised an error.
+- `settlement_immediate`: a flexible rectangle was treated as a square. Give
+  `L` (centre factor 1.12 at L/B = 1, 2.10 at 5, 2.54 at 10).
+- `settlement_schmertmann`: soil missing from `layers` was left out silently.
+- `direct_shear`, `triaxial`, `mohr_circle`: a negative cohesion was set to 0
+  without fitting again, which left phi too high (35.0 instead of 29.7
+  degrees in one case).
+- `oedometer`, `preconsolidation`: unloading steps were mixed into the
+  loading curve (pc 1301 kPa instead of about 200 kPa in one case).
+- `preconsolidation`: the curvature came from an interpolation with jumps in
+  it. It now comes from a smooth fit.
+- `liquefaction_chart`: the *safe* side was shaded as the liquefaction zone,
+  and `Mw` only changed the title.
+- `fhwa_5_percent`: returned the first load when the readings started beyond
+  the 5 % settlement; now nan.
 - `sheet_pile`: embedment was far too short (1.84 m instead of 4.81 m
   design depth for H = 4 m, phi = 30). It now solves the moment balance
   about the toe, and uses `c`, `gamma_sub` and `water_table`, which were
@@ -35,6 +71,17 @@ Unsafe before (capacity or safety was overestimated):
 
 Other corrections:
 
+- `hansen_80`: plotted sqrt(s/Q) instead of sqrt(s)/Q (32 kN for a 1000 kN
+  pile).
+- `lefranc_test`: used the head as the cavity length; `method` was ignored.
+- `cv`: neither method followed its construction (up to 54 % off). They now
+  use Casagrande's and Taylor's, and return `d0` with `d100` or `d90`.
+- `davisson`: sorted the readings by load, which scrambled tests with a
+  falling load after the peak.
+- `Ka`, `Kp`: the docstring had the sign of `alpha` the wrong way round.
+  Positive means that the top leans away from the backfill.
+- `settlement_primary`: the docstring offered the drainage path as `H`; it is
+  the full layer thickness.
 - `westergaard_point`: stresses were twice too high.
 - `gmax_hardin`: results were 4 to 22 times too low.
 - `dcp_cbr(method="webster")`: wrong coefficients (5.4 % instead of 22 % at

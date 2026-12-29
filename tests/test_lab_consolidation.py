@@ -45,12 +45,16 @@ class TestOedometer:
         # Cr = (0.88-0.86) / log(50/25) = 0.02/0.301 = 0.066
         assert res["Cr"] == pytest.approx(0.066, rel=0.1)
 
-    def test_sorted_output(self):
-        # Pass unsorted
-        stress = [200, 25, 800, 100, 50, 400]
-        e = [0.74, 0.88, 0.48, 0.82, 0.86, 0.62]
+    def test_output_keeps_test_order(self):
+        stress = [25, 50, 100, 200, 400, 800, 200]
+        e = [0.88, 0.86, 0.82, 0.74, 0.62, 0.48, 0.52]
         res = oedometer(stress, e)
-        assert list(res["stress"]) == sorted(res["stress"])
+        assert list(res["stress"]) == stress
+
+    def test_shuffled_readings_raise(self):
+        with pytest.raises(ValueError, match="order of the test"):
+            oedometer([200, 25, 800, 100, 50, 400],
+                      [0.74, 0.88, 0.48, 0.82, 0.86, 0.62])
 
     def test_too_few_points(self):
         with pytest.raises(ValueError, match="at least 3"):

@@ -65,6 +65,14 @@ def K0(phi: float, OCR: float = 1.0, method: str = "jaky",
     raise ValueError("method must be 'jaky', 'mayne', or 'alpan'.")
 
 
+def _check_rankine(delta: float, alpha: float) -> None:
+    """Rankine's wall is vertical and smooth."""
+    if delta != 0 or alpha != 0:
+        raise ValueError(
+            "The 'rankine' method needs delta = alpha = 0. "
+            "Use method='coulomb' for wall friction or an inclined wall.")
+
+
 def Ka(phi: float, delta: float = 0.0, alpha: float = 0.0,
        beta: float = 0.0, method: str = "rankine") -> float:
     """Active earth pressure coefficient.
@@ -76,12 +84,14 @@ def Ka(phi: float, delta: float = 0.0, alpha: float = 0.0,
     delta : float
         Wall-soil friction angle (degrees). Default 0 (smooth wall).
     alpha : float
-        Wall back-face inclination from vertical (degrees, positive = wall
-        leans toward backfill). Default 0.
+        Inclination of the back face from vertical (degrees). Positive =
+        the top of the wall leans away from the backfill, so that the soil
+        rests on the face; this raises Ka. Default 0.
     beta : float
         Backfill slope angle (degrees, positive = ascending). Default 0.
     method : str
-        'rankine' -- requires delta=alpha=0; uses Rankine (1857) formula.
+        'rankine' -- vertical smooth wall, Rankine (1857). A nonzero
+        ``delta`` or ``alpha`` raises ValueError.
         'coulomb' -- general (Coulomb 1776).
 
     Reference
@@ -96,6 +106,7 @@ def Ka(phi: float, delta: float = 0.0, alpha: float = 0.0,
     method = method.lower()
 
     if method == "rankine":
+        _check_rankine(delta, alpha)
         if abs(beta) < 1e-6:
             return float(np.tan(np.pi / 4 - phi_r / 2) ** 2)
         # Sloping backfill, vertical smooth wall (Das Eq. 7.21).
@@ -137,6 +148,7 @@ def Kp(phi: float, delta: float = 0.0, alpha: float = 0.0,
     beta_r = np.radians(beta)
     method = method.lower()
     if method == "rankine":
+        _check_rankine(delta, alpha)
         if abs(beta) < 1e-6:
             return float(np.tan(np.pi / 4 + phi_r / 2) ** 2)
         cos_b = np.cos(beta_r)
@@ -172,6 +184,22 @@ def _resultant(z, p, z_ref: float):
     return float(force), float(moment)
 
 
+def _cut_tension(z, p):
+    """Remove the negative parts of a piecewise-linear pressure.
+
+    Returns new depths and pressures, with a point added wherever the
+    pressure crosses zero.
+    """
+    z_out, p_out = [z[0]], [max(0.0, p[0])]
+    for a, b, pa, pb in zip(z[:-1], z[1:], p[:-1], p[1:]):
+        if pa * pb < 0:
+            z_out.append(a + (b - a) * pa / (pa - pb))
+            p_out.append(0.0)
+        z_out.append(b)
+        p_out.append(max(0.0, pb))
+    return np.array(z_out), np.array(p_out)
+
+
 def earth_pressure(
     gamma: float, H: float, phi: float, c: float = 0.0,
     kind: str = "active", surcharge: float = 0.0,
@@ -183,6 +211,9 @@ def earth_pressure(
         sigma_h = K * gamma * z   (cohesionless, no surcharge)
                 + K * surcharge
                 - 2 c sqrt(K)     (cohesion subtraction in active case)
+
+    Soil cannot pull on the wall, so negative active pressure (the tension
+    crack zone) counts as zero. Water filling the crack is not included.
 
     Returns the resultant force P (kN/m) and its line of action. Below the
     water table the soil part uses the effective stress, and the water
@@ -213,7 +244,8 @@ def earth_pressure(
         ``{'K': ..., 'P_total': ..., 'P_water': ..., 'P_soil': ...,
         'h_point': ..., 'sigma_top': ..., 'sigma_bot': ...}``.
         ``h_point`` is the height of ``P_total`` above the base of the wall
-        (m). ``sigma_top`` and ``sigma_bot`` are the soil pressures only.
+        (m). ``sigma_top`` and ``sigma_bot`` are the soil pressures only,
+        after the tension cut-off.
 
     Reference
     ---------
@@ -243,8 +275,9 @@ def earth_pressure(
     z = np.array([0.0, z_w, H])
     u = GAMMA_WATER * np.maximum(0.0, z - z_w)
     sigma_soil = K * (surcharge + gamma * z - u) + cohesion_term
+    z_soil, sigma_soil = _cut_tension(z, sigma_soil)
 
-    P_soil, M_soil = _resultant(z, sigma_soil, H)
+    P_soil, M_soil = _resultant(z_soil, sigma_soil, H)
     P_water, M_water = _resultant(z, u, H)
     P_total = P_soil + P_water
     P_soil_top, P_soil_bot = sigma_soil[0], sigma_soil[-1]
@@ -300,6 +333,7 @@ def earth_pressure_plot(gamma: float, H: float, phi: float, c: float = 0.0,
          Kp(phi) if kind == "passive" else K0(phi))
     sigma = K * gamma * z - 2 * c * np.sqrt(K) * (kind == "active") + \
         2 * c * np.sqrt(K) * (kind == "passive")
+    sigma = np.maximum(0.0, sigma)  # no tension between soil and wall
     fig, ax = plt.subplots(figsize=(5, 8))
     ax.fill_betweenx(z, 0, sigma, alpha=0.3, color="#c0392b")
     ax.plot(sigma, z, color="#c0392b", linewidth=1.8)

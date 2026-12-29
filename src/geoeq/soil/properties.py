@@ -443,7 +443,8 @@ def density(
         Total volume (m³). Alternative to (Gs, e).
     kind : str, optional
         ``'dry'``, ``'saturated'``, ``'submerged'``, ``'bulk'``, or
-        ``'all'``.  Default ``'bulk'``.
+        ``'all'``.  Default ``'bulk'``. A mass and a volume alone only
+        give the bulk value, so only ``'bulk'`` and ``'all'`` work there.
     unit : str, optional
         ``'kN/m3'``, ``'kg/m3'``, ``'pcf'``, or ``'g/cm3'``.
         Default ``'kN/m3'``.
@@ -471,18 +472,18 @@ def density(
 
     Dry unit weight (Das Example 3.2, Gs=2.67, e=0.72):
 
-    >>> sp.density(Gs=2.67, e=0.72, kind="dry")
-    15.237...
+    >>> round(sp.density(Gs=2.67, e=0.72, kind="dry"), 2)
+    15.23
 
     Saturated unit weight:
 
-    >>> sp.density(Gs=2.67, e=0.72, kind="saturated")
-    19.33...
+    >>> round(sp.density(Gs=2.67, e=0.72, kind="saturated"), 2)
+    19.33
 
     All unit weights at once:
 
-    >>> sp.density(Gs=2.65, e=0.70, S=0.8, kind="all")
-    {'dry': ..., 'saturated': ..., 'submerged': ..., 'bulk': ...}
+    >>> list(sp.density(Gs=2.65, e=0.70, S=0.8, kind="all"))
+    ['dry', 'saturated', 'submerged', 'bulk']
     """
     unit_water = {
         "kN/m3": GAMMA_WATER,
@@ -551,6 +552,10 @@ def density(
         volume = np.asarray(volume, dtype=float)
         check_positive(mass, "mass")
         check_positive(volume, "volume")
+        if kind not in ("bulk", "all"):
+            raise ValueError(
+                f"kind='{kind}' cannot be found from mass and volume alone. "
+                "Give Gs and e, or use kind='bulk'.")
         base_density_kg_m3 = mass / volume
         val = base_density_kg_m3 * mass_vol_factor[unit]
         if kind == "all":

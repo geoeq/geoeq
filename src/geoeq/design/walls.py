@@ -20,7 +20,7 @@ import numpy as np
 
 from geoeq.core.constants import GAMMA_WATER
 from geoeq.core.validation import check_positive, check_non_negative
-from geoeq.design.earth_pressure import Ka, Kp, _resultant
+from geoeq.design.earth_pressure import Ka, Kp, _cut_tension, _resultant
 
 
 def wall_overturning(
@@ -118,6 +118,12 @@ def wall_bearing(
     dict
         ``{'e', 'q_max', 'q_min', 'q_ult', 'FS', 'within_kern'}``.
 
+    Raises
+    ------
+    ValueError
+        If ``e >= B/2``: the resultant falls outside the base, so no
+        pressure distribution can balance it and the wall overturns.
+
     Reference
     ---------
     Das (2014) Eq. 8.8-8.10.
@@ -125,6 +131,10 @@ def wall_bearing(
     check_positive(V, "V")
     check_positive(B, "B")
     e = abs(M_net) / V
+    if e >= B / 2:
+        raise ValueError(
+            f"The resultant falls outside the base (e = {e:.3g} m, "
+            f"B/2 = {B / 2:.3g} m): the wall overturns.")
     in_kern = e <= B / 6
     if in_kern:
         q_max = (V / B) * (1 + 6 * e / B)
@@ -233,14 +243,8 @@ def sheet_pile(
         toe = H + D
         # Active side, with the tension zone cut off where p = 0.
         nodes = sorted({0.0, toe} | ({z_w} if z_w < toe else set()))
-        z_act = [nodes[0]]
-        for a, b in zip(nodes[:-1], nodes[1:]):
-            pa, pb = p_active(a), p_active(b)
-            if pa < 0 < pb:
-                z_act.append(a - pa * (b - a) / (pb - pa))
-            z_act.append(b)
-        _, drive = _resultant(
-            z_act, [max(0.0, p_active(z)) for z in z_act], toe)
+        z_act, p_act = _cut_tension(nodes, [p_active(z) for z in nodes])
+        _, drive = _resultant(z_act, p_act, toe)
         z_pas = sorted({H, toe} | ({z_wf} if H < z_wf < toe else set()))
         _, resist = _resultant(z_pas, [p_passive(z) for z in z_pas], toe)
         if z_w < toe:

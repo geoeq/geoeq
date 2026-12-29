@@ -230,7 +230,8 @@ def bearing_capacity(
     phi : float
         Effective friction angle (degrees).
     L : float, optional
-        Footing length (m). ``None`` -> strip footing (B/L -> 0).
+        Footing length (m). ``None`` -> strip footing (B/L -> 0). The
+        shorter of ``B`` and ``L`` is always used as the width.
     method : str
         'terzaghi' | 'meyerhof' | 'hansen' | 'vesic'.
     shape, depth : bool
@@ -258,6 +259,9 @@ def bearing_capacity(
     check_non_negative(Df, "Df")
     check_non_negative(c, "c")
     check_positive(gamma, "gamma")
+    if L is not None:
+        check_positive(L, "L")
+        B, L = min(B, L), max(B, L)
     if gamma_above is None:
         gamma_above = gamma
     check_positive(gamma_above, "gamma_above")
