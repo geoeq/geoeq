@@ -235,6 +235,9 @@ def settlement_schmertmann(
 
     Iz_peak = 0.5 + 0.1 * sqrt(q_net / sigma_v_at_peak).
 
+    Iz is integrated exactly over each layer, so the result does not depend
+    on how a uniform soil is split into layers.
+
     Parameters
     ----------
     q_net : float
@@ -298,6 +301,14 @@ def settlement_schmertmann(
             return Iz_z0 + (Iz_peak - Iz_z0) * (z / z_peak)
         return Iz_peak * (1 - (z - z_peak) / (z_max - z_peak))
 
+    # Exact area of the Iz diagram from the base of the footing to depth z.
+    def Iz_area(z):
+        z = min(max(z, 0.0), z_max)
+        if z <= z_peak:
+            return 0.5 * (Iz_z0 + Iz(z)) * z
+        return (0.5 * (Iz_z0 + Iz_peak) * z_peak
+                + 0.5 * (Iz_peak + Iz(z)) * (z - z_peak))
+
     # Build layers if not provided.
     if layers is None:
         if np.isscalar(Es):
@@ -310,13 +321,12 @@ def settlement_schmertmann(
     if len(Es_arr) != len(layers):
         raise ValueError("Es and layers must have the same length.")
 
-    # Integrate sum(Iz / Es * dz) using midpoint of each layer.
+    # Integrate sum(Iz / Es * dz) exactly within each layer.
     integ = 0.0
     layer_info = []
     for (top, bot), Esi in zip(layers, Es_arr):
-        dz = bot - top
         z_mid = 0.5 * (top + bot)
-        contribution = Iz(z_mid) / Esi * dz
+        contribution = (Iz_area(bot) - Iz_area(top)) / Esi
         integ += contribution
         layer_info.append({"top": top, "bot": bot, "Es": Esi,
                            "Iz_mid": Iz(z_mid), "dS": contribution})

@@ -283,7 +283,12 @@ def pile_settlement(
 ) -> dict:
     """Vesic's three-component settlement of a single pile.
 
-        s = s1 + s2 + s3
+        s  = s1 + s2 + s3
+        s1 = (Q_p + 0.5 Q_s) L / (A_p E_p)    -- pile compression
+        s2 = Q_p C_p / (D q_p)                -- tip load
+        s3 = Q_s C_s / (L q_p)                -- shaft load
+
+    where q_p is the *ultimate* unit tip resistance.
 
     Parameters
     ----------
@@ -296,39 +301,43 @@ def pile_settlement(
     D, L : float
         Pile diameter and length (m).
     Es : float
-        Soil elastic modulus (kPa).
+        Soil elastic modulus (kPa). Not used by these equations; kept so
+        existing calls still work.
     Ep : float
         Pile material modulus (kPa). Default 25 GPa (concrete).
     mu_s : float
-        Soil Poisson's ratio.
+        Soil Poisson's ratio. Not used, see ``Es``.
     Cp : float
         Empirical tip-settlement coefficient (Das Table 9.5). Default 0.03.
     Cs : float, optional
-        Shaft-settlement coefficient. Default 0.93 + 0.16 sqrt(L/D) * Cp.
+        Shaft-settlement coefficient. Default (0.93 + 0.16 sqrt(L/D)) * Cp.
     qp_ult : float
-        Ultimate tip resistance (kPa). If given, used in s2 calc.
+        Ultimate unit tip resistance (kPa), e.g. from
+        ``pile_end_bearing``. Required.
 
     Reference
     ---------
-    Vesic (1977); Das (2014) Eq. 9.83-9.86.
+    Vesic (1977); Das (2014) Eq. 9.83-9.86; USACE EM 1110-2-2906.
     """
     check_positive(D, "D")
     check_positive(L, "L")
     check_positive(Es, "Es")
     check_positive(Ep, "Ep")
+    if qp_ult is None:
+        raise ValueError(
+            "qp_ult (ultimate unit tip resistance, kPa) is required.")
+    check_positive(qp_ult, "qp_ult")
     # s1: elastic compression of pile shaft.
     # s1 = (Q_p + xi * Q_s) * L / (A_p * E_p)   with xi ~ 0.5 to 0.67 (avg).
     xi = 0.5
     A_p = np.pi * D ** 2 / 4
     s1 = (Q_p + xi * Q_s) * L / (A_p * Ep)
     # s2: tip settlement caused by Q_p.
-    if qp_ult is None:
-        qp_ult = (Q_p / A_p) * 3  # rough -- mobilization at FS=3
-    s2 = (Q_p / A_p) * D * (1 - mu_s ** 2) / Es * Cp  # Vesic semi-empirical
+    s2 = Q_p * Cp / (D * qp_ult)
     if Cs is None:
         Cs = (0.93 + 0.16 * np.sqrt(L / D)) * Cp
     # s3: shaft skin friction transferred load.
-    s3 = (Q_s / (np.pi * D * L)) * D * (1 - mu_s ** 2) / Es * Cs
+    s3 = Q_s * Cs / (L * qp_ult)
     s_total = s1 + s2 + s3
     return {
         "s1_elastic": float(s1), "s2_tip": float(s2), "s3_shaft": float(s3),

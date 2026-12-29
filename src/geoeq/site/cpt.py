@@ -368,6 +368,7 @@ def cpt_modulus(
     sigma_v: Union[float, np.ndarray],
     Ic: Optional[Union[float, np.ndarray]] = None,
     alpha: Optional[float] = None,
+    sigma_v_eff: Optional[Union[float, np.ndarray]] = None,
 ) -> Union[float, np.ndarray]:
     r"""
     Estimate constrained modulus M from CPT.
@@ -378,7 +379,8 @@ def cpt_modulus(
 
     where α_M depends on Ic (Robertson, 2009):
 
-    - Ic > 2.2 (clays): α_M = Qt when Qt < 14, else α_M = 14
+    - Ic > 2.2 (clays): α_M = Qt when Qt < 14, else α_M = 14,
+      with Qt = (qt - σ_v0) / σ'_v0
     - Ic ≤ 2.2 (sands): α_M = 0.0188 × 10^(0.55 Ic + 1.68)
 
     Parameters
@@ -391,6 +393,9 @@ def cpt_modulus(
         Soil behaviour type index. If None, alpha must be provided.
     alpha : float, optional
         Direct multiplier override.
+    sigma_v_eff : float or array_like, optional
+        Effective vertical stress σ'_v0 (kPa). Required when any Ic > 2.2,
+        because Qt is normalised by the effective stress.
 
     Returns
     -------
@@ -415,9 +420,17 @@ def cpt_modulus(
         M = alpha * net
     elif Ic is not None:
         Ic_a = np.asarray(Ic, dtype=float)
+        if sigma_v_eff is not None:
+            sve = np.asarray(sigma_v_eff, dtype=float)
+            check_positive(sve, "sigma_v_eff")
+            Qt = net / sve
+        elif np.any(Ic_a > 2.2):
+            raise ValueError("sigma_v_eff is required when Ic > 2.2.")
+        else:
+            Qt = 0.0  # not used: every point is on the sand branch
         alpha_M = np.where(
             Ic_a > 2.2,
-            np.minimum(net / np.maximum(sv, 1.0), 14.0),
+            np.minimum(Qt, 14.0),
             0.0188 * 10 ** (0.55 * Ic_a + 1.68),
         )
         M = alpha_M * net

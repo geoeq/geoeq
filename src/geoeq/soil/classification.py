@@ -35,7 +35,7 @@ _USCS_NAMES = {
     "GW-GC": "Well-graded gravel with clay",
     "GP-GM": "Poorly graded gravel with silt",
     "GP-GC": "Poorly graded gravel with clay",
-    "GM-GC": "Silty, clayey gravel",
+    "GC-GM": "Silty, clayey gravel",
     "SW": "Well-graded sand",
     "SP": "Poorly graded sand",
     "SM": "Silty sand",
@@ -44,7 +44,7 @@ _USCS_NAMES = {
     "SW-SC": "Well-graded sand with clay",
     "SP-SM": "Poorly graded sand with silt",
     "SP-SC": "Poorly graded sand with clay",
-    "SM-SC": "Silty, clayey sand",
+    "SC-SM": "Silty, clayey sand",
     "CL": "Lean clay",
     "ML": "Silt",
     "OL": "Organic clay / organic silt",
@@ -61,10 +61,21 @@ def _a_line(LL):
     return 0.73 * (LL - 20.0)
 
 
+def _fines_group(LL, PL):
+    """Plasticity group of the fines (ASTM D2487).
+
+    'C'  -- clayey: PI > 7 and on or above the A-line
+    'CM' -- silty clay: 4 <= PI <= 7 and on or above the A-line
+    'M'  -- silty: PI < 4 or below the A-line
+    """
+    PI = LL - PL
+    if PI < 4 or PI < _a_line(LL):
+        return "M"
+    return "C" if PI > 7 else "CM"
+
+
 def _classify_coarse(gravel, sand, fines, LL, PL, Cu, Cc):
     """Classify coarse-grained soil (fines < 50%)."""
-    PI = (LL - PL) if (LL is not None and PL is not None) else None
-
     if gravel > sand:
         prefix = "G"
     else:
@@ -87,13 +98,10 @@ def _classify_coarse(gravel, sand, fines, LL, PL, Cu, Cc):
             raise ValueError(
                 "LL and PL are required when fines > 12%."
             )
-        a_val = _a_line(LL)
-        if PI >= 4 and PI >= a_val:
-            return prefix + "C"
-        elif PI < 4 or PI < a_val:
-            return prefix + "M"
-        else:
-            return prefix + "M"
+        group = _fines_group(LL, PL)
+        if group == "CM":
+            return f"{prefix}C-{prefix}M"
+        return prefix + group
 
     else:
         # 5 <= fines <= 12  → dual symbol
@@ -108,13 +116,8 @@ def _classify_coarse(gravel, sand, fines, LL, PL, Cu, Cc):
         grade = "W" if well else "P"
 
         if LL is not None and PL is not None:
-            a_val = _a_line(LL)
-            if PI >= 4 and PI >= a_val:
-                fine_sym = "C"
-            elif PI < 4 or PI < a_val:
-                fine_sym = "M"
-            else:
-                fine_sym = "M"
+            # ASTM groups CL-ML fines with clay here (e.g. SW-SC).
+            fine_sym = "M" if _fines_group(LL, PL) == "M" else "C"
         else:
             fine_sym = "M"
 
@@ -125,22 +128,15 @@ def _classify_fine(LL, PL, organic=False):
     """Classify fine-grained soil (fines >= 50%)."""
     if LL is None or PL is None:
         raise ValueError("LL and PL are required for fine-grained classification.")
-    PI = LL - PL
-    a_val = _a_line(LL)
 
     if LL < 50:
         if organic:
             return "OL"
-        if PI >= 4 and PI >= a_val:
-            return "CL"
-        elif PI < 4 and PI < a_val:
-            return "ML"
-        else:
-            return "CL-ML"
+        return {"C": "CL", "CM": "CL-ML", "M": "ML"}[_fines_group(LL, PL)]
     else:
         if organic:
             return "OH"
-        if PI >= a_val:
+        if LL - PL >= _a_line(LL):
             return "CH"
         else:
             return "MH"

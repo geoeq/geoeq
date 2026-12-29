@@ -183,9 +183,9 @@ def taylor_chart_plot(phi_values=(0, 5, 10, 15, 20, 25),
                 linewidth=1.7)
     ax.set_xlabel(r"Slope angle $\beta$ (°)")
     ax.set_ylabel(r"Stability number $m = c / (\gamma H_{cr})$")
-    ax.set_title("Taylor's stability number (toe circles)")
+    ax.set_title("Taylor's stability number")
     ax.grid(alpha=0.3)
-    ax.legend(loc="upper right", fontsize=9)
+    ax.legend(loc="lower right", fontsize=9)
     if save_as:
         fig.savefig(save_as, dpi=300, bbox_inches="tight")
     return fig

@@ -23,10 +23,12 @@ from __future__ import annotations
 
 import numpy as np
 
+from geoeq.core.constants import GAMMA_WATER
 from geoeq.core.validation import check_non_negative, check_range, check_positive
 
 
-def K0(phi: float, OCR: float = 1.0, method: str = "jaky") -> float:
+def K0(phi: float, OCR: float = 1.0, method: str = "jaky",
+       PI: float = None) -> float:
     """At-rest earth pressure coefficient.
 
     Parameters
@@ -38,11 +40,14 @@ def K0(phi: float, OCR: float = 1.0, method: str = "jaky") -> float:
     method : str
         'jaky'  -> K0 = 1 - sin(phi) (NC; Jaky 1944).
         'mayne' -> K0 = (1 - sin phi) * OCR^sin(phi)  (Mayne & Kulhawy 1982).
-        'alpan' -> Alpan (1967) for OC clays.
+        'alpan' -> K0 = 0.19 + 0.233 * log10(PI) (NC clays; Alpan 1967).
+                   Needs ``PI``; ``phi`` and ``OCR`` are not used.
+    PI : float, optional
+        Plasticity index (%). Required for 'alpan'.
 
     Reference
     ---------
-    Jaky (1944); Mayne & Kulhawy (1982).
+    Jaky (1944); Mayne & Kulhawy (1982); Alpan (1967).
     """
     check_range(phi, "phi", 0, 50)
     check_positive(OCR, "OCR")
@@ -53,7 +58,10 @@ def K0(phi: float, OCR: float = 1.0, method: str = "jaky") -> float:
     if method == "mayne":
         return float((1 - np.sin(phi_rad)) * OCR ** np.sin(phi_rad))
     if method == "alpan":
-        return float(0.19 + 0.233 * np.log10(max(phi, 1)))  # rough
+        if PI is None:
+            raise ValueError("PI is required for the 'alpan' method.")
+        check_positive(PI, "PI")
+        return float(0.19 + 0.233 * np.log10(PI))
     raise ValueError("method must be 'jaky', 'mayne', or 'alpan'.")
 
 
@@ -148,6 +156,22 @@ def Kp(phi: float, delta: float = 0.0, alpha: float = 0.0,
     raise ValueError("method must be 'rankine' or 'coulomb'.")
 
 
+def _resultant(z, p, z_ref: float):
+    """Force and moment about depth ``z_ref`` of a piecewise-linear pressure.
+
+    ``z`` are increasing depths and ``p`` the pressures there. Exact for
+    linear variation between points. The moment is positive for pressure
+    acting above ``z_ref``.
+    """
+    z, p = np.asarray(z, dtype=float), np.asarray(p, dtype=float)
+    dz = np.diff(z)
+    a, b = z_ref - z[:-1], z_ref - z[1:]
+    p0, p1 = p[:-1], p[1:]
+    force = np.sum(dz * (p0 + p1) / 2)
+    moment = np.sum(dz * (p0 * (2 * a + b) + p1 * (a + 2 * b)) / 6)
+    return float(force), float(moment)
+
+
 def earth_pressure(
     gamma: float, H: float, phi: float, c: float = 0.0,
     kind: str = "active", surcharge: float = 0.0,
@@ -160,12 +184,14 @@ def earth_pressure(
                 + K * surcharge
                 - 2 c sqrt(K)     (cohesion subtraction in active case)
 
-    Returns the resultant force P (kN/m) and its line of action.
+    Returns the resultant force P (kN/m) and its line of action. Below the
+    water table the soil part uses the effective stress, and the water
+    pressure is added separately.
 
     Parameters
     ----------
     gamma : float
-        Bulk unit weight (kN/m^3).
+        Bulk unit weight (kN/m^3), used above and below the water table.
     H : float
         Wall height (m).
     phi : float
@@ -185,7 +211,9 @@ def earth_pressure(
     -------
     dict
         ``{'K': ..., 'P_total': ..., 'P_water': ..., 'P_soil': ...,
-        'h_point': ...}``.
+        'h_point': ..., 'sigma_top': ..., 'sigma_bot': ...}``.
+        ``h_point`` is the height of ``P_total`` above the base of the wall
+        (m). ``sigma_top`` and ``sigma_bot`` are the soil pressures only.
 
     Reference
     ---------
@@ -209,27 +237,20 @@ def earth_pressure(
     sign = -1.0 if kind == "active" else (1.0 if kind == "passive" else 0.0)
     cohesion_term = sign * 2 * c * np.sqrt(K)  # subtracted from active
 
-    # Soil pressure -- single layer for now.
-    P_soil_top = K * surcharge + cohesion_term
-    P_soil_bot = K * surcharge + K * gamma * H + cohesion_term
-    P_soil = 0.5 * (P_soil_top + P_soil_bot) * H
+    # Effective vertical stress at the top, water table and base.
+    z_w = H if water_table is None else min(water_table, H)
+    check_non_negative(z_w, "water_table")
+    z = np.array([0.0, z_w, H])
+    u = GAMMA_WATER * np.maximum(0.0, z - z_w)
+    sigma_soil = K * (surcharge + gamma * z - u) + cohesion_term
 
-    # Water (if any).
-    if water_table is not None and water_table < H:
-        from geoeq.core.constants import GAMMA_WATER
-        h_w = H - water_table
-        P_water = 0.5 * GAMMA_WATER * h_w ** 2
-    else:
-        P_water = 0.0
+    P_soil, M_soil = _resultant(z, sigma_soil, H)
+    P_water, M_water = _resultant(z, u, H)
     P_total = P_soil + P_water
+    P_soil_top, P_soil_bot = sigma_soil[0], sigma_soil[-1]
 
-    # Line of action (from base): for a trapezoid, the centroid is at
-    # H * (2*top + bot) / (3*(top+bot)).
-    if (P_soil_top + P_soil_bot) > 0:
-        h_point = H * (P_soil_top + 2 * P_soil_bot) / (
-            3 * (P_soil_top + P_soil_bot))
-    else:
-        h_point = H / 3
+    # Line of action of the total force, measured up from the base.
+    h_point = (M_soil + M_water) / P_total if P_total > 0 else H / 3
     return {
         "K": float(K), "P_soil": float(P_soil),
         "P_water": float(P_water), "P_total": float(P_total),

@@ -118,8 +118,8 @@ class TestCompressionIndex:
         assert compression_index("nishida", e0=0.8) == pytest.approx(0.5175, rel=1e-3)
 
     def test_nagaraj(self):
-        # Cc = 0.2343 * 0.8 * 2.65 = 0.4967
-        assert compression_index("nagaraj", e0=0.8, Gs=2.65) == pytest.approx(0.4967, rel=1e-2)
+        # Cc = 0.2343 * (50/100) * 2.65 = 0.3104
+        assert compression_index("nagaraj", LL=50, Gs=2.65) == pytest.approx(0.3104, rel=1e-3)
 
     def test_hough(self):
         # Cc = 0.29 * (0.8 - 0.27) = 0.1537

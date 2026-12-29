@@ -39,9 +39,9 @@ def dcp_cbr(
 
     .. math::
 
-        \log_{10}(\text{CBR}) = 1.12 - 0.39 \,\log_{10}(\text{DCPI})
+        \log_{10}(\text{CBR}) = 2.465 - 1.12 \,\log_{10}(\text{DCPI})
 
-    i.e.  :math:`\text{CBR} = 10^{1.12 - 0.39 \log(\text{DCPI})}`
+    i.e.  :math:`\text{CBR} = 292 / \text{DCPI}^{1.12}`
 
     **TRL (1993)** — Transport Research Laboratory:
 
@@ -75,7 +75,7 @@ def dcp_cbr(
     --------
     >>> from geoeq.site.field_cbr import dcp_cbr
     >>> round(dcp_cbr(dcpi=10, method='webster'), 1)
-    5.4
+    22.1
     >>> round(dcp_cbr(dcpi=10, method='trl'), 1)
     26.5
     """
@@ -84,7 +84,7 @@ def dcp_cbr(
     method_l = method.lower()
 
     if method_l == "webster":
-        cbr = 10 ** (1.12 - 0.39 * np.log10(d))
+        cbr = 10 ** (2.465 - 1.12 * np.log10(d))
     elif method_l == "trl":
         cbr = 10 ** (2.48 - 1.057 * np.log10(d))
     elif method_l == "kleyn":

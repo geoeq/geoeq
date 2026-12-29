@@ -9,6 +9,63 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed — recheck earlier results from these functions
+
+Unsafe before (capacity or safety was overestimated):
+
+- `sheet_pile`: embedment was far too short (1.84 m instead of 4.81 m
+  design depth for H = 4 m, phi = 30). It now solves the moment balance
+  about the toe, and uses `c`, `gamma_sub` and `water_table`, which were
+  ignored.
+- `taylor_stability`: the safety factor *rose* with slope angle and was
+  about twice too high for a vertical cut in clay. `m` now comes from
+  Taylor's table. `FS` is infinite when beta <= phi.
+- `bearing_capacity`: `water_table` was ignored. `"at_base"` and
+  `"above_base"` now subtract the unit weight of water, so give saturated
+  unit weights with them. Unknown values raise `ValueError`.
+- `bearing_inclination_factors`: `i_gamma` grew again for loads steeper than
+  phi; it is now 0 there.
+- `boussinesq_rect(position="edge")`: returned the short-edge midpoint
+  instead of the long-edge one, where the stress is higher.
+- `pmt_settlement`: Ménard shape factors were wrong for squares and strips
+  (strip settlement 14 % too low in the usual case). Unknown shapes raise
+  `ValueError`.
+- `pile_settlement`: the tip and shaft terms now follow Vesic. `qp_ult` was
+  ignored and is now required.
+
+Other corrections:
+
+- `westergaard_point`: stresses were twice too high.
+- `gmax_hardin`: results were 4 to 22 times too low.
+- `dcp_cbr(method="webster")`: wrong coefficients (5.4 % instead of 22 % at
+  10 mm/blow).
+- `depth_reduction(method="cetin_2004")`: gave negative values. It now
+  requires `amax` and `Vs12`.
+- `compression_index("nagaraj")`: uses `LL` instead of `e0`.
+- `earth_pressure`: `h_point` was measured from the top, not the base, and
+  left out the water force. Soil below the water table now uses its
+  submerged unit weight.
+- `K0(method="alpan")`: used phi where the plasticity index belongs; needs
+  the new argument `PI`.
+- `cpt_modulus`: for Ic > 2.2, Qt was normalised by total stress. It now
+  requires the new argument `sigma_v_eff`.
+- `settlement_schmertmann`: the strain-influence diagram is integrated
+  exactly. A single layer used to give about 30 % too much settlement.
+- `classify_uscs`: soils below the A-line were called CL-ML instead of ML,
+  and CL-ML soils were called CL. Silty, clayey sands and gravels now give
+  SC-SM and GC-GM.
+
+Thanks to Mikhail Nezhinsky for reporting Westergaard, Hardin,
+DCP, Cetin, Ménard, Vesic, Nagaraj and the rectangle edge in
+[issue 5](https://github.com/geoeq/geoeq/issues/5).
+
+### Added
+
+- `tests/test_independent_checks.py`: checks against equilibrium, numerical
+  integration, separate derivations and hand calculations.
+
+### Planned
+
 - Improved Schmertmann settlement chart-based Iz reading
 - Bishop's rigorous (non-simplified) method
 - Janbu's simplified slope-stability method

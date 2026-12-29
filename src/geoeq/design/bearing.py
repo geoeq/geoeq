@@ -33,6 +33,7 @@ from __future__ import annotations
 
 import numpy as np
 
+from geoeq.core.constants import GAMMA_WATER
 from geoeq.core.validation import check_positive, check_non_negative, check_range
 
 
@@ -173,6 +174,11 @@ def bearing_inclination_factors(beta: float, phi: float, c: float = 0.0,
     """Inclination factors ic, iq, i_gamma for load inclined beta degrees
     from vertical.
 
+        ic = iq = (1 - beta/90)^2
+        i_gamma = (1 - beta/phi)^2,  and 0 once beta >= phi
+
+    These are Meyerhof's factors; they are used for every ``method``.
+
     Reference
     ---------
     Das (2014) Table 4.3; Hansen (1970).
@@ -180,18 +186,25 @@ def bearing_inclination_factors(beta: float, phi: float, c: float = 0.0,
     check_non_negative(beta, "beta")
     check_range(beta, "beta", 0, 90)
     method = method.lower()
-    if method == "meyerhof":
-        ic = iq = (1 - beta / 90) ** 2
-        i_gamma = (1 - beta / phi) ** 2 if phi > 0 else 1.0
-    else:
-        ic = iq = (1 - beta / 90) ** 2
-        i_gamma = (1 - beta / phi) ** 2 if phi > 0 else 1.0
+    ic = iq = (1 - beta / 90) ** 2
+    # The square must not grow again once the load is steeper than phi.
+    i_gamma = max(0.0, 1 - beta / phi) ** 2 if phi > 0 else 1.0
     return {"ic": float(ic), "iq": float(iq), "i_gamma": float(i_gamma)}
 
 
 # -----------------------------------------------------------------
 # Ultimate bearing capacity
 # -----------------------------------------------------------------
+def _submerged(gamma: float, name: str) -> float:
+    """Buoyant unit weight from a saturated one."""
+    if gamma <= GAMMA_WATER:
+        raise ValueError(
+            f"{name}={gamma} must be the saturated unit weight (> "
+            f"{GAMMA_WATER} kN/m^3) when a water table is given; gamma_w is "
+            "subtracted internally.")
+    return gamma - GAMMA_WATER
+
+
 def bearing_capacity(
     c: float, gamma: float, Df: float, B: float, phi: float,
     L: float = None, method: str = "meyerhof",
@@ -206,9 +219,10 @@ def bearing_capacity(
     c : float
         Effective cohesion (kPa). Use Su for undrained (phi = 0) analysis.
     gamma : float
-        Effective unit weight of soil *below* the footing (kN/m^3).
-        Use gamma' = gamma_sat - gamma_w if the water table is at the
-        base of the footing.
+        Unit weight of soil *below* the footing (kN/m^3). With
+        ``water_table='deep'`` it is used exactly as given. With
+        'at_base' or 'above_base' give the *saturated* unit weight: the
+        function subtracts gamma_w itself.
     Df : float
         Depth of embedment (m).
     B : float
@@ -224,10 +238,13 @@ def bearing_capacity(
     inclination : float
         Load inclination from vertical (deg). Default 0.
     gamma_above : float
-        Effective unit weight above the footing (kN/m^3). Default = gamma.
+        Unit weight above the footing (kN/m^3), on the same basis as
+        ``gamma``. Default = gamma.
     water_table : str
-        'deep' (no correction) | 'at_base' (gamma below = gamma') |
-        'above_base' (full submergence -- conservative).
+        'deep' (no correction) |
+        'at_base' (gamma - gamma_w below the footing) |
+        'above_base' (water at ground surface: gamma - gamma_w both above
+        and below the footing -- conservative).
 
     Returns
     -------
@@ -243,6 +260,16 @@ def bearing_capacity(
     check_positive(gamma, "gamma")
     if gamma_above is None:
         gamma_above = gamma
+    check_positive(gamma_above, "gamma_above")
+
+    water_table = water_table.lower()
+    if water_table not in ("deep", "at_base", "above_base"):
+        raise ValueError(
+            "water_table must be 'deep', 'at_base', or 'above_base'.")
+    if water_table != "deep":
+        gamma = _submerged(gamma, "gamma")
+        if water_table == "above_base":
+            gamma_above = _submerged(gamma_above, "gamma_above")
 
     factors = bearing_factors(phi, method=method)
     Nc, Nq, Ng = factors["Nc"], factors["Nq"], factors["Ngamma"]

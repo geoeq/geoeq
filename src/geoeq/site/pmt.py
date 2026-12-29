@@ -346,25 +346,22 @@ def pmt_settlement(
 
     .. math::
 
-        s = \frac{2}{9\,E_m}\,q\,B_0\,
-            \left(\frac{\alpha \, B}{B_0}\right)^{\!\beta}
+        s = \frac{q}{9\,E_m}\left[2\,B_0
+            \left(\lambda_d\,\frac{B}{B_0}\right)^{\!\alpha}
+            + \alpha\,\lambda_c\,B\right]
 
-    where β = shape factor (α from Ménard, here separate from the
-    rheological factor).  The simplified Ménard (1963) approach:
+    The first term is the deviatoric part and the second the spherical
+    part. The shape factors are:
 
-    .. math::
+    ========== ========= =========
+    Shape      λ_d       λ_c
+    ========== ========= =========
+    circle     1.00      1.00
+    square     1.12      1.10
+    strip      2.65      1.50
+    ========== ========= =========
 
-        s = \frac{q \, B}{E / \alpha_s}
-
-    Using the deviatoric and spherical components
-    (full Ménard approach):
-
-    .. math::
-
-        s = \frac{q}{9\,E_m}\bigl[2\,B_0\,\alpha_d\,(B/B_0)^{\alpha_s}
-            + \alpha_s\,B\bigr]
-
-    This function uses the simplified version for routine estimates.
+    ``strip`` is the tabulated value for L/B = 20.
 
     Parameters
     ----------
@@ -377,8 +374,7 @@ def pmt_settlement(
     alpha : float, default 0.5
         Rheological coefficient.
     shape : str, default ``'circle'``
-        ``'circle'`` → λ_d = 1.0, ``'square'`` → λ_d = 1.12,
-        ``'strip'`` → λ_d = 1.53.
+        ``'circle'``, ``'square'`` or ``'strip'``.
     B0 : float, default 0.6
         Reference width (m) = 0.60 m = 60 cm.
 
@@ -395,7 +391,7 @@ def pmt_settlement(
     --------
     >>> from geoeq.site.pmt import pmt_settlement
     >>> round(pmt_settlement(q=150, B=2.0, Em=15000) * 1000, 1)
-    10.7
+    3.5
     """
     check_positive(q, "q")
     check_positive(B, "B")
@@ -403,12 +399,17 @@ def pmt_settlement(
     check_positive(alpha, "alpha")
 
     shape_l = shape.lower()
-    lam = {"circle": 1.0, "square": 1.12, "strip": 1.53}.get(shape_l, 1.0)
+    factors = {"circle": (1.0, 1.0), "square": (1.12, 1.10),
+               "strip": (2.65, 1.50)}
+    if shape_l not in factors:
+        raise ValueError(
+            f"Unknown shape '{shape}'. Choose: circle, square, strip.")
+    lam_d, lam_c = factors[shape_l]
 
     # Deviatoric component
-    s_d = (2.0 * q * B0) / (9.0 * Em) * lam * (B / B0) ** alpha
+    s_d = (2.0 * q * B0) / (9.0 * Em) * (lam_d * B / B0) ** alpha
     # Spherical component
-    s_s = (q * alpha * B) / (9.0 * Em)
+    s_s = (q * alpha * lam_c * B) / (9.0 * Em)
 
     return float(s_d + s_s)
 

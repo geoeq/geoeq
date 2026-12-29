@@ -224,12 +224,12 @@ def compression_index(
         - ``'skempton'`` : :math:`C_c = 0.007 \,(LL - 7)` — remolded clays.
         - ``'rendon'`` : :math:`C_c = 0.01 \, w_n` — Rendon-Herrero (1983).
         - ``'nishida'`` : :math:`C_c = 1.15 \,(e_0 - 0.35)` — all clays.
-        - ``'nagaraj'`` : :math:`C_c = 0.2343 \,e_0 \, G_s` — Nagaraj & Murthy (1986).
+        - ``'nagaraj'`` : :math:`C_c = 0.2343 \,(LL/100) \, G_s` — Nagaraj & Murthy (1986).
         - ``'hough'`` : :math:`C_c = 0.29 \,(e_0 - 0.27)` — inorganic silty clays.
     LL : float, optional
-        Liquid limit (%). Required for ``terzaghi``, ``skempton``.
+        Liquid limit (%). Required for ``terzaghi``, ``skempton``, ``nagaraj``.
     e0 : float, optional
-        Initial void ratio. Required for ``nishida``, ``nagaraj``, ``hough``.
+        Initial void ratio. Required for ``nishida``, ``hough``.
     wn : float, optional
         Natural water content (%). Required for ``rendon``.
     Gs : float, optional
@@ -269,9 +269,9 @@ def compression_index(
             raise ValueError("e0 is required for Nishida correlation.")
         return 1.15 * (e0 - 0.35)
     elif method == "nagaraj":
-        if e0 is None or Gs is None:
-            raise ValueError("e0 and Gs are required for Nagaraj correlation.")
-        return 0.2343 * e0 * Gs
+        if LL is None or Gs is None:
+            raise ValueError("LL and Gs are required for Nagaraj correlation.")
+        return 0.2343 * (LL / 100.0) * Gs
     elif method == "hough":
         if e0 is None:
             raise ValueError("e0 is required for Hough correlation.")

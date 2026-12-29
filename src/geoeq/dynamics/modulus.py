@@ -3,7 +3,7 @@ Shear modulus and damping for soil dynamics.
 
 Small-strain shear modulus Gmax:
     Gmax = rho * Vs^2                (direct from shear-wave velocity)
-    Gmax_hardin = A * F(e) * OCR^k * (sigma'_m)^n      (Hardin & Black 1968)
+    Gmax_hardin = A * F(e) * OCR^k * sqrt(sigma'_m)    (Hardin & Black 1968)
 
 Modulus reduction (G/Gmax) and damping (D) curves use Darendeli (2001)
 empirical functions controlled by PI, OCR, and confining stress.
@@ -56,13 +56,13 @@ def gmax_hardin(e: float, sigma_m_eff: float, OCR: float = 1.0,
                 PI: float = 0, soil_type: str = "round_grained") -> float:
     """Gmax from Hardin & Black (1968) / Hardin & Drnevich (1972).
 
-        Gmax = A * F(e) * OCR^k * (sigma'_m / pa)^n * pa  (kPa)
+        Gmax = A * F(e) * OCR^k * sqrt(sigma'_m)   (Gmax, sigma'_m in kPa)
 
-    For most soils n ~ 0.5 and:
-
-    * Round-grained sands:    A = 6900,  F(e) = (2.97 - e)^2 / (1 + e)
-    * Angular-grained sands:  A = 3300,  F(e) = (2.17 - e)^2 / (1 + e)
+    * Round-grained sands:    A = 6900,  F(e) = (2.17 - e)^2 / (1 + e)
+    * Angular-grained sands:  A = 3230,  F(e) = (2.97 - e)^2 / (1 + e)
     * Clays:                  A = 3230,  F(e) = (2.97 - e)^2 / (1 + e)
+
+    ``A`` is dimensional: it holds only for stresses in kPa.
 
     Parameters
     ----------
@@ -97,9 +97,9 @@ def gmax_hardin(e: float, sigma_m_eff: float, OCR: float = 1.0,
     check_positive(OCR, "OCR")
     soil_type = soil_type.lower()
     if soil_type == "round_grained":
-        A, F = 6900, (2.97 - e) ** 2 / (1 + e)
+        A, F = 6900, (2.17 - e) ** 2 / (1 + e)
     elif soil_type in ("angular_grained", "angular"):
-        A, F = 3300, (2.17 - e) ** 2 / (1 + e)
+        A, F = 3230, (2.97 - e) ** 2 / (1 + e)
     elif soil_type == "clay":
         A, F = 3230, (2.97 - e) ** 2 / (1 + e)
     else:
@@ -116,9 +116,7 @@ def gmax_hardin(e: float, sigma_m_eff: float, OCR: float = 1.0,
             break
     else:
         k = 0.5
-    pa = 101.325  # atmospheric pressure, kPa
-    n = 0.5
-    return float(A * F * OCR ** k * (sigma_m_eff / pa) ** n * pa / 100)
+    return float(A * F * OCR ** k * np.sqrt(sigma_m_eff))
 
 
 # -----------------------------------------------------------------

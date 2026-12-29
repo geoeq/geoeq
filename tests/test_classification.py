@@ -106,11 +106,9 @@ class TestClassifyUSCS:
         assert result["symbol"] == "OH"
 
     def test_silty_clay_cl_ml(self):
-        # LL < 50, PI in the CL-ML zone (4 <= PI, but borderline)
-        # LL=28, PL=25, PI=3 < 4 but also < A-line → this should be ML
-        # For CL-ML: need PI >= 4 and PI < A-line
-        # LL=30, PL=26, PI=4, A-line = 0.73*(30-20) = 7.3, PI=4 < 7.3 → CL-ML
-        result = classify_uscs(LL=30, PL=26, fines=80, gravel=5, sand=15)
+        # CL-ML: 4 <= PI <= 7 and on or above the A-line
+        # LL=24, PL=18, PI=6, A-line = 0.73*(24-20) = 2.9 → CL-ML
+        result = classify_uscs(LL=24, PL=18, fines=80, gravel=5, sand=15)
         assert result["symbol"] == "CL-ML"
 
     # --- Validation ---

@@ -3,7 +3,7 @@ Retaining-wall stability (gravity / cantilever) and sheet piles.
 
 Standard FS calculations for overturning, sliding, and bearing
 under known driving forces and resisting moments. For sheet piles,
-implements Blum's method for a cantilever wall in cohesionless soil.
+implements Blum's simplified method for a cantilever wall.
 
 References
 ----------
@@ -18,8 +18,9 @@ from typing import Sequence
 
 import numpy as np
 
+from geoeq.core.constants import GAMMA_WATER
 from geoeq.core.validation import check_positive, check_non_negative
-from geoeq.design.earth_pressure import Ka, Kp
+from geoeq.design.earth_pressure import Ka, Kp, _resultant
 
 
 def wall_overturning(
@@ -142,53 +143,55 @@ def wall_bearing(
 
 
 # -----------------------------------------------------------------
-# Cantilever sheet pile in cohesionless soil (Blum's method)
+# Cantilever sheet pile (Blum's simplified method)
 # -----------------------------------------------------------------
 def sheet_pile(
     gamma: float, H: float, phi: float, c: float = 0.0,
     gamma_sub: float = None, water_table: float = None,
     kind: str = "cantilever",
 ) -> dict:
-    """Embedment depth of a sheet pile by Blum's simplified method.
+    """Embedment depth of a cantilever sheet pile by Blum's method.
 
-    Cantilever wall in cohesionless soil:
-        Embedment depth D ~ found by satisfying moment equilibrium about
-        the point of rotation. Closed-form approximation:
+    The wall is taken to rotate about its toe. ``D_theory`` is the
+    embedment at which the moment of the passive pressure in front of the
+    wall balances the active (and water) pressure behind it, both about the
+    toe and with no safety factor on soil strength:
 
-            D ~ 1.2 to 1.5 * Dmin    where Dmin from theoretical balance.
+        active :  Ka * sigma'_v - 2 c sqrt(Ka)   (not less than zero)
+        passive:  Kp * sigma'_v + 2 c sqrt(Kp)
 
-    Practical (Das Eq. 14.6): for a cantilever sheet pile in dry
-    cohesionless backfill of height H above the dredge line:
+    For dry cohesionless soil this reduces to
 
-        sigma_a = Ka * gamma * H   at the dredge line
-        gamma_b = gamma below dredge line (gamma_sub if submerged)
+        D_theory = H / ((Kp / Ka)^(1/3) - 1)
 
-        Total embedment D ~ H * [ (Kp - Ka) / (gamma * Kp) ]^something
-
-    Returns the theoretical embedment D_theory and a design D = 1.3 * D_theory.
+    The design depth is D = 1.3 * D_theory, which allows for the force at
+    the toe that the simplified method leaves out.
 
     Parameters
     ----------
     gamma : float
-        Unit weight of backfill (kN/m^3).
+        Unit weight of the soil above the water table (kN/m^3).
     H : float
         Free height above the dredge line (m).
     phi : float
         Friction angle (degrees).
     c : float
-        Cohesion (kPa). For c-phi soils, applies Bell's solution; for
-        c=0 uses the Blum equations.
+        Cohesion (kPa), using Bell's solution.
     gamma_sub : float, optional
         Submerged unit weight below the water table (kN/m^3).
+        Default gamma - gamma_w. Only valid with ``water_table``.
     water_table : float, optional
-        Depth of the water table from the top (m).
+        Depth of the water table behind the wall, from the top (m). In
+        front, water stands at the same level but not above the dredge
+        line. Pressures are hydrostatic on both sides (no seepage relief).
     kind : str
         'cantilever' (only currently supported).
 
     Returns
     -------
     dict
-        ``{'D_theory', 'D_design', 'Ka', 'Kp'}``.
+        ``{'D_theory', 'D_design', 'Ka', 'Kp', 'method'}``. The depths are 0
+        if nothing pushes on the free height (high cohesion, no water).
 
     Reference
     ---------
@@ -199,20 +202,67 @@ def sheet_pile(
     check_non_negative(c, "c")
     if kind.lower() != "cantilever":
         raise NotImplementedError("Only 'cantilever' is implemented.")
+    if water_table is None:
+        if gamma_sub is not None:
+            raise ValueError("gamma_sub needs water_table.")
+        z_w = np.inf
+    else:
+        check_non_negative(water_table, "water_table")
+        z_w = float(water_table)
+    if gamma_sub is None:
+        gamma_sub = gamma - GAMMA_WATER
+    if np.isfinite(z_w):
+        check_positive(gamma_sub, "gamma_sub")
     Ka_ = Ka(phi)
     Kp_ = Kp(phi)
-    # Driving force per metre at and below dredge line.
-    # Cohesionless: sigma_a at dredge = Ka*gamma*H, sigma_p_resisting at base.
-    # Using Bowles' simplified equation for D (no water for now).
-    # D_theory derived from cubic moment balance; approximate via:
-    #   D = H * sqrt(Ka / (Kp - Ka))   -- Bowles "rough first estimate"
-    if Kp_ - Ka_ <= 0:
-        raise ValueError("Invalid soil: Kp <= Ka.")
-    D_theory = H * np.sqrt(Ka_ / (Kp_ - Ka_))
-    D_design = 1.3 * D_theory
+    z_wf = max(z_w, H)  # water level in front of the wall
+
+    def sigma_v(depth, dry):
+        """Effective vertical stress, ``dry`` metres of it above water."""
+        above = min(depth, dry)
+        return gamma * above + gamma_sub * (depth - above)
+
+    def p_active(z):
+        return Ka_ * sigma_v(z, z_w) - 2 * c * np.sqrt(Ka_)
+
+    def p_passive(z):
+        return Kp_ * sigma_v(z - H, z_wf - H) + 2 * c * np.sqrt(Kp_)
+
+    def net_moment(D):
+        """Driving minus resisting moment about the toe."""
+        toe = H + D
+        # Active side, with the tension zone cut off where p = 0.
+        nodes = sorted({0.0, toe} | ({z_w} if z_w < toe else set()))
+        z_act = [nodes[0]]
+        for a, b in zip(nodes[:-1], nodes[1:]):
+            pa, pb = p_active(a), p_active(b)
+            if pa < 0 < pb:
+                z_act.append(a - pa * (b - a) / (pb - pa))
+            z_act.append(b)
+        _, drive = _resultant(
+            z_act, [max(0.0, p_active(z)) for z in z_act], toe)
+        z_pas = sorted({H, toe} | ({z_wf} if H < z_wf < toe else set()))
+        _, resist = _resultant(z_pas, [p_passive(z) for z in z_pas], toe)
+        if z_w < toe:
+            drive += GAMMA_WATER * (toe - z_w) ** 3 / 6
+        if z_wf < toe:
+            resist += GAMMA_WATER * (toe - z_wf) ** 3 / 6
+        return drive - resist
+
+    if net_moment(0.0) <= 0:
+        D_theory = 0.0
+    else:
+        hi = H
+        while net_moment(hi) > 0:
+            hi *= 2
+            if hi > 1000 * H:
+                raise ValueError(
+                    "No embedment depth gives equilibrium for this soil.")
+        from scipy.optimize import brentq
+        D_theory = brentq(net_moment, 0.0, hi)
     return {
         "Ka": float(Ka_), "Kp": float(Kp_),
         "D_theory": float(D_theory),
-        "D_design": float(D_design),
+        "D_design": float(1.3 * D_theory),
         "method": "Blum cantilever (approximate)",
     }

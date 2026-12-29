@@ -103,7 +103,7 @@ def test_group_efficiency_feld():
 def test_pile_settlement_components():
     res = pile_settlement(
         Q_w=400, Q_p=200, Q_s=200,
-        D=0.3, L=10, Es=20000, Ep=25e6)
+        D=0.3, L=10, Es=20000, Ep=25e6, qp_ult=6000)
     assert res["s_total"] > 0
     for k in ("s1_elastic", "s2_tip", "s3_shaft"):
         assert res[k] >= 0

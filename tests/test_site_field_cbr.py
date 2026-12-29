@@ -7,8 +7,8 @@ from geoeq.site.field_cbr import dcp_cbr, field_cbr_test
 
 class TestDcpCbr:
     def test_webster(self):
-        # CBR = 10^(1.12 - 0.39*log10(10)) = 10^(1.12-0.39) = 10^0.73
-        expected = 10**(1.12 - 0.39 * np.log10(10))
+        # log10(CBR) = 2.465 - 1.12*log10(10) = 1.345
+        expected = 10**1.345
         assert dcp_cbr(10, method="webster") == pytest.approx(expected, rel=1e-3)
 
     def test_trl(self):
