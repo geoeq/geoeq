@@ -124,7 +124,7 @@ def falling_head(
     >>> from geoeq.lab.permeability import falling_head
     >>> k = falling_head(a=1.0, L=15, A=30, h1=100, h2=50, t=600)
     >>> round(k, 7)
-    5.78e-04
+    0.0005776
     """
     check_positive(a, "a")
     check_positive(L, "L")

@@ -254,6 +254,8 @@ def test_K0_alpan_uses_plasticity_index():
 
 # --- Bearing capacity ----------------------------------------------------
 
+
+@pytest.mark.filterwarnings("ignore:Terzaghi")
 @pytest.mark.parametrize("method", ["terzaghi", "meyerhof", "hansen", "vesic"])
 def test_bearing_water_table_equals_manual_submerged_weights(method):
     args = dict(c=5, Df=1.5, B=2, phi=30, L=3, method=method)
@@ -308,7 +310,8 @@ def test_pile_settlement_vesic_hand_calculation():
     # s2 = 200*0.03 / (0.3*6000)                  = 3.3333 mm
     # Cs = (0.93 + 0.16*sqrt(10/0.3))*0.03 = 0.055613
     # s3 = 100*0.055613 / (10*6000)               = 0.0927 mm
-    res = ge.pile_settlement(300, 200, 100, D=0.3, L=10, Es=20000, qp_ult=6000)
+    res = ge.pile_settlement(300, 200, 100, D=0.3, L=10, Es=20000, qp_ult=6000,
+                             Cp=0.03)
     assert res["s1_elastic"] * 1000 == pytest.approx(1.4147, abs=1e-3)
     assert res["s2_tip"] * 1000 == pytest.approx(3.3333, abs=1e-3)
     assert res["s3_shaft"] * 1000 == pytest.approx(0.0927, abs=1e-3)
@@ -392,6 +395,8 @@ def test_uscs_silty_clayey_coarse_soils(gravel, sand, symbol, name):
 
 # --- Footings: which side is B ------------------------------------------------
 
+
+@pytest.mark.filterwarnings("ignore:Terzaghi")
 @pytest.mark.parametrize("method", ["terzaghi", "meyerhof", "hansen", "vesic"])
 @pytest.mark.parametrize("c, phi", [(0, 30), (20, 25), (50, 0)])
 def test_bearing_capacity_does_not_depend_on_side_names(method, c, phi):
@@ -1241,4 +1246,67 @@ def test_log_plot_depth_increases_downwards(n):
     for ax in fig.axes:
         top, deep = (ax.transData.transform((0, z))[1] for z in (0, 8))
         assert top > deep  # higher on the page
+    plt.close("all")
+
+
+# --- Formulas that are not finished must say so -------------------------
+
+def test_terzaghi_rejects_an_inclined_load():
+    with pytest.raises(ValueError, match="inclin"):
+        ge.bearing_capacity(10, 18, 1, 2, 30, method="terzaghi",
+                            inclination=10)
+
+
+@pytest.mark.parametrize("method", ["terzaghi", "meyerhof"])
+def test_negative_inclination_is_rejected(method):
+    with pytest.raises(ValueError):
+        ge.bearing_capacity(10, 18, 1, 2, 30, method=method, inclination=-10)
+
+
+@pytest.mark.parametrize("call", [
+    lambda: ge.bearing_capacity(10, 18, 1, 2, 30, L=6, method="terzaghi"),
+    lambda: ge.bearing_capacity(10, 18, 1, 2, 30, method="hansen",
+                                inclination=10),
+    lambda: ge.bearing_inclination_factors(10, 30, method="vesic"),
+    lambda: ge.magnitude_scaling_factor(6, method="boulanger_idriss_2014"),
+    lambda: ge.depth_reduction(40),
+    lambda: ge.depth_reduction(32, method="liao_whitman_1986"),
+    lambda: ge.pile_settlement(300, 200, 100, D=0.3, L=10, Es=20000,
+                               qp_ult=6000),
+])
+def test_unfinished_formulas_warn(call):
+    with pytest.warns(UserWarning):
+        call()
+
+
+@pytest.mark.filterwarnings("error")
+def test_finished_uses_do_not_warn():
+    ge.bearing_capacity(10, 18, 1, 2, 30, L=2, method="terzaghi")
+    ge.bearing_capacity(10, 18, 1, 2, 30, method="terzaghi")
+    ge.bearing_capacity(10, 18, 1, 2, 30, method="hansen")
+    ge.bearing_capacity(10, 18, 1, 2, 30, inclination=10)
+    ge.magnitude_scaling_factor(8, method="boulanger_idriss_2014")
+    ge.depth_reduction(30)
+    ge.depth_reduction(40, method="cetin_2004", amax=0.3, Vs12=180)
+
+
+# --- Two readings that used to be accepted ------------------------------
+
+def test_cone_resistance_below_overburden_has_no_zone():
+    with pytest.raises(ValueError, match="sigma_v"):
+        ge.cpt_normalize(qt=90, fs=5, sigma_v=100, sigma_v_eff=60)
+    n = ge.cpt_normalize(qt=np.array([90.0, 5000.0]), fs=np.array([5.0, 50.0]),
+                         sigma_v=100, sigma_v_eff=60)
+    assert np.isnan(n["Qt"][0]) and np.isnan(n["Fr"][0])
+    assert n["Qt"][1] == pytest.approx(4900 / 60)
+    assert ge.cpt_sbt(n["Qt"], n["Fr"])["zone"][0] is None
+
+
+def test_two_profiles_on_the_same_axes_keep_depth_downwards():
+    import matplotlib.pyplot as plt
+    p = ge.SoilProfile([(0, 5, ge.Soil(gamma=18))])
+    ax = p.plot().axes[0]
+    p.plot(ax=ax)
+    bottom, top = ax.get_ylim()
+    assert bottom > top
     plt.close("all")

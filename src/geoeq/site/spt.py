@@ -91,7 +91,7 @@ def spt_n60(
     Examples
     --------
     >>> from geoeq.site.spt import spt_n60
-    >>> spt_n60(30, ER=72, Cb=1.0, Cs=1.0, Cr=0.95)
+    >>> round(spt_n60(30, ER=72, Cb=1.0, Cs=1.0, Cr=0.95), 1)
     34.2
     """
     N_arr = np.asarray(N, dtype=float)
@@ -217,7 +217,7 @@ def spt_n160cs(
     >>> round(spt_n160cs(15, FC=3), 1)
     15.0
     >>> round(spt_n160cs(15, FC=20), 1)
-    19.6
+    19.8
     """
     n = np.asarray(N160, dtype=float)
     fc = np.asarray(FC, dtype=float)
@@ -379,10 +379,10 @@ def spt_dr(
     N160 : float or array_like
         Overburden-corrected (N₁)₆₀.
     method : str, default ``'meyerhof'``
-        - ``'meyerhof'`` : :math:`D_r (\%) = \sqrt{(N_1)_{60} / 0.21}`
+        - ``'meyerhof'`` : :math:`D_r (\%) = \sqrt{(N_1)_{60} / 41}`
           × 100 (adapted from Meyerhof, 1957 — coeff for clean
           normally-consolidated sands).
-        - ``'skempton'`` : :math:`D_r (\%) = \sqrt{(N_1)_{60} / 0.28}`
+        - ``'skempton'`` : :math:`D_r (\%) = \sqrt{(N_1)_{60} / 55}`
           × 100 (Skempton, 1986 — fine sands).
         - ``'kulhawy'`` : :math:`D_r (\%) = \sqrt{(N_1)_{60} / C_p}`
           × 100, where Cp = 60 + 25 log D₅₀ (Kulhawy & Mayne, 1990).
@@ -401,15 +401,13 @@ def spt_dr(
     --------
     >>> from geoeq.site.spt import spt_dr
     >>> round(spt_dr(20, method='meyerhof'), 0)
-    98.0
+    70.0
     """
     n = np.asarray(N160, dtype=float)
     check_non_negative(n, "N160")
     method = method.lower()
 
     if method == "meyerhof":
-        # Dr² = N1,60 / 0.21 → Dr = √(N/0.21) as fraction, ×100 for %
-        # More standard: Dr(%) = √(N1,60 / 41) × 100 from Meyerhof tables
         Dr = np.sqrt(n / 41.0) * 100.0
     elif method == "skempton":
         Dr = np.sqrt(n / 55.0) * 100.0

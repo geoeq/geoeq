@@ -25,6 +25,8 @@ References
 
 from __future__ import annotations
 
+import warnings
+
 import numpy as np
 
 from geoeq.core.validation import check_positive, check_non_negative
@@ -47,6 +49,8 @@ def depth_reduction(z: float, method: str = "idriss_1999",
         'liao_whitman_1986' -- simple bilinear (deprecated by NCEER).
         'idriss_1999'       -- magnitude-dependent (NCEER-recommended).
         'cetin_2004'        -- empirical; also needs ``amax`` and ``Vs12``.
+        The first is for depths to 30 m and the second to 34 m; deeper
+        gives a warning, because rd keeps falling and is then too low.
     Mw : float
         Moment magnitude (only used by idriss_1999/cetin).
     amax : float, optional
@@ -66,6 +70,12 @@ def depth_reduction(z: float, method: str = "idriss_1999",
     """
     check_non_negative(z, "z")
     method = method.lower()
+    limit = {"liao_whitman_1986": 30.0, "idriss_1999": 34.0}.get(method)
+    if limit is not None and z > limit:
+        warnings.warn(
+            f"The '{method}' formula ends at {limit:g} m ({limit / 0.3048:.0f}"
+            " ft). Below that its rd is too low, which is unsafe.",
+            UserWarning, stacklevel=2)
     if method == "liao_whitman_1986":
         if z <= 9.15:
             return float(1 - 0.00765 * z)
@@ -244,6 +254,8 @@ def magnitude_scaling_factor(Mw: float,
     * **nceer**:        MSF = (10^2.24)/Mw^2.56 (Youd et al. 2001 Eq. 24)
     * **boulanger_idriss_2014**:
         MSF = 1 + (MSFmax - 1)*(8.64 * exp(-Mw/4) - 1.325)
+        with MSFmax = 1.8, which is for dense sand only. In looser soil it
+        is lower, so below Mw 7.5 this MSF is too high and gives a warning.
 
     Reference
     ---------
@@ -256,7 +268,12 @@ def magnitude_scaling_factor(Mw: float,
     if method in ("nceer", "youd_2001"):
         return float(10 ** 2.24 / Mw ** 2.56)
     if method in ("boulanger_idriss_2014", "bi2014"):
-        MSF_max = 1.8  # for sands
+        MSF_max = 1.8  # for dense sand
+        if Mw < 7.5:
+            warnings.warn(
+                "This MSF uses the upper limit of 1.8, for dense sand. For "
+                "loose sand and clay it is too high, which is unsafe.",
+                UserWarning, stacklevel=2)
         return float(1 + (MSF_max - 1) * (8.64 * np.exp(-Mw / 4) - 1.325))
     raise ValueError(
         "method must be 'idriss_1999', 'nceer', or 'boulanger_idriss_2014'.")

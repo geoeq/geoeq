@@ -22,6 +22,8 @@ References
 
 from __future__ import annotations
 
+import warnings
+
 from typing import Sequence
 
 import numpy as np
@@ -329,7 +331,7 @@ def pile_group_efficiency(
 def pile_settlement(
     Q_w: float, Q_p: float, Q_s: float, D: float, L: float, Es: float,
     Ep: float = 25e6, mu_s: float = 0.3,
-    Cp: float = 0.03, Cs: float = None, qp_ult: float = None,
+    Cp: float = None, Cs: float = None, qp_ult: float = None,
 ) -> dict:
     """Vesic's three-component settlement of a single pile.
 
@@ -358,7 +360,9 @@ def pile_settlement(
     mu_s : float
         Soil Poisson's ratio. Not used, see ``Es``.
     Cp : float
-        Empirical tip-settlement coefficient (Das Table 9.5). Default 0.03.
+        Empirical tip-settlement coefficient (Das Table 9.5). Without it
+        0.03 is used, with a warning: that is for driven piles. For bored
+        piles it is several times higher.
     Cs : float, optional
         Shaft-settlement coefficient. Default (0.93 + 0.16 sqrt(L/D)) * Cp.
     qp_ult : float
@@ -377,6 +381,13 @@ def pile_settlement(
         raise ValueError(
             "qp_ult (ultimate unit tip resistance, kPa) is required.")
     check_positive(qp_ult, "qp_ult")
+    if Cp is None:
+        Cp = 0.03
+        warnings.warn(
+            "Cp is not given; 0.03 is used, which is for driven piles. A "
+            "bored pile settles several times more at the tip: give its Cp.",
+            UserWarning, stacklevel=2)
+    check_positive(Cp, "Cp")
     # s1: elastic compression of pile shaft.
     # s1 = (Q_p + xi * Q_s) * L / (A_p * E_p)   with xi ~ 0.5 to 0.67 (avg).
     xi = 0.5

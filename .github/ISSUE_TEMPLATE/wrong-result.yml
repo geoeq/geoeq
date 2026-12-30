@@ -1,0 +1,41 @@
+name: Wrong formula or result
+description: A function gives a number that does not match a source or a hand calculation.
+labels: [bug]
+body:
+  - type: input
+    id: function
+    attributes:
+      label: Function
+      placeholder: ge.bearing_capacity
+    validations:
+      required: true
+  - type: textarea
+    id: call
+    attributes:
+      label: The call and what it returned
+      render: python
+      placeholder: |
+        ge.bearing_capacity(c=0, gamma=18, Df=1, B=2, phi=30)
+        # q_u = ...
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: The value you expected, and how you got it
+    validations:
+      required: true
+  - type: textarea
+    id: source
+    attributes:
+      label: Source
+      description: Book or paper, edition, and the equation, table or page number.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: GeoEq version
+      description: The output of ge.__version__
+    validations:
+      required: true

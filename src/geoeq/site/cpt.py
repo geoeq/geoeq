@@ -78,7 +78,13 @@ def cpt_normalize(
     Returns
     -------
     dict
-        ``'Qt'``, ``'Fr'``, ``'Bq'``.
+        ``'Qt'``, ``'Fr'``, ``'Bq'``. In an array they are nan where qt does
+        not exceed σ_v0; :func:`cpt_sbt` gives such readings no zone.
+
+    Raises
+    ------
+    ValueError
+        If a single qt does not exceed σ_v0.
 
     References
     ----------
@@ -98,8 +104,13 @@ def cpt_normalize(
     u2_a = np.asarray(u2, dtype=float)
     u0_a = np.asarray(u0, dtype=float)
 
+    # A cone resistance at or below the overburden stress cannot be
+    # normalized: an error for one reading, nan in an array.
     net = qt_a - sv
-    net = np.maximum(net, 1.0)  # avoid division by zero
+    if np.ndim(net) == 0 and net <= 0:
+        raise ValueError(
+            "qt must exceed sigma_v; this reading cannot be normalized.")
+    net = np.where(net > 0, net, np.nan)
 
     Qt = net / sve
     Fr = (fs_a / net) * 100.0
@@ -143,7 +154,7 @@ def cpt_ic(
     --------
     >>> from geoeq.site.cpt import cpt_ic
     >>> round(cpt_ic(Qt=80, Fr=1.0), 2)
-    1.62
+    1.99
     """
     Qt_a = np.asarray(Qt, dtype=float)
     Fr_a = np.asarray(Fr, dtype=float)
@@ -271,7 +282,7 @@ def cpt_friction_angle(
     --------
     >>> from geoeq.site.cpt import cpt_friction_angle
     >>> round(cpt_friction_angle(5000, 60), 1)
-    35.1
+    39.7
     """
     qt_a = np.asarray(qt, dtype=float)
     sve = np.asarray(sigma_v_eff, dtype=float)
@@ -369,7 +380,7 @@ def cpt_dr(
     --------
     >>> from geoeq.site.cpt import cpt_dr
     >>> round(cpt_dr(10000, 100) * 100, 0)
-    55.0
+    67.0
     """
     qc_a = np.asarray(qc, dtype=float)
     sve = np.asarray(sigma_v_eff, dtype=float)

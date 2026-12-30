@@ -81,7 +81,7 @@ def slug_test(
     >>> from geoeq.site.field_perm import slug_test
     >>> k = slug_test(r=0.025, R=0.05, Le=1.5, T0=300)
     >>> f'{k:.2e}'
-    '3.05e-07'
+    '2.36e-06'
     """
     check_positive(r, "r")
     check_positive(R, "R")

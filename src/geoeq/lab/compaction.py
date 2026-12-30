@@ -138,7 +138,7 @@ def zav_line(
     --------
     >>> from geoeq.lab.compaction import zav_line
     >>> res = zav_line(Gs=2.70)
-    >>> res['dry_density'][0] > res['dry_density'][-1]
+    >>> bool(res['dry_density'][0] > res['dry_density'][-1])
     True
     """
     check_positive(Gs, "Gs")

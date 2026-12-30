@@ -31,6 +31,8 @@ References
 
 from __future__ import annotations
 
+import warnings
+
 import numpy as np
 
 from geoeq.core.constants import GAMMA_WATER
@@ -177,7 +179,9 @@ def bearing_inclination_factors(beta: float, phi: float, c: float = 0.0,
         ic = iq = (1 - beta/90)^2
         i_gamma = (1 - beta/phi)^2,  and 0 once beta >= phi
 
-    These are Meyerhof's factors; they are used for every ``method``.
+    These are Meyerhof's factors. Hansen and Vesic have their own, which are
+    not implemented: with ``method='hansen'`` or ``'vesic'`` you still get
+    Meyerhof's, and a warning if the load is inclined.
 
     Reference
     ---------
@@ -186,6 +190,12 @@ def bearing_inclination_factors(beta: float, phi: float, c: float = 0.0,
     check_non_negative(beta, "beta")
     check_range(beta, "beta", 0, 90)
     method = method.lower()
+    if beta > 0 and method in ("hansen", "vesic"):
+        warnings.warn(
+            f"The inclination factors of the '{method}' method are not "
+            "implemented; Meyerhof's are used. At 20 degrees they give a "
+            "bearing capacity 20 to 40 % higher than the method's own.",
+            UserWarning, stacklevel=2)
     ic = iq = (1 - beta / 90) ** 2
     # The square must not grow again once the load is steeper than phi.
     i_gamma = max(0.0, 1 - beta / phi) ** 2 if phi > 0 else 1.0
@@ -235,9 +245,13 @@ def bearing_capacity(
     method : str
         'terzaghi' | 'meyerhof' | 'hansen' | 'vesic'.
     shape, depth : bool
-        Whether to apply shape/depth corrections. Terzaghi ignores both.
+        Whether to apply shape/depth corrections. Terzaghi ignores both
+        and always uses his factors for a strip or a square; a rectangle
+        gets those for a square, with a warning.
     inclination : float
-        Load inclination from vertical (deg). Default 0.
+        Load inclination from vertical (deg). Default 0. Not available for
+        'terzaghi', which has no inclination factors. For 'hansen' and
+        'vesic' see ``bearing_inclination_factors``.
     gamma_above : float
         Unit weight above the footing (kN/m^3), on the same basis as
         ``gamma``. Default = gamma.
@@ -278,7 +292,12 @@ def bearing_capacity(
     factors = bearing_factors(phi, method=method)
     Nc, Nq, Ng = factors["Nc"], factors["Nq"], factors["Ngamma"]
 
+    check_range(inclination, "inclination", 0, 90)
     if method == "terzaghi":
+        if inclination > 0:
+            raise ValueError(
+                "Terzaghi's method has no inclination factors. Use "
+                "method='meyerhof' for an inclined load.")
         # Apply Terzaghi's shape multipliers for square/circle (Das Eq. 4.6-4.7).
         if L is not None and np.isclose(L, B):
             # Square
@@ -286,7 +305,12 @@ def bearing_capacity(
         elif L is None or L > 10 * B:
             sc_, sg_ = 1.0, 1.0
         else:
-            sc_, sg_ = 1.3, 0.8  # treat near-square as square; conservative
+            sc_, sg_ = 1.3, 0.8
+            warnings.warn(
+                "Terzaghi's shape factors are for a square. For a rectangle "
+                "they overestimate the cohesion term, by up to 30 % as L/B "
+                "grows. Leave out L for a strip, or use another method.",
+                UserWarning, stacklevel=2)
         q = gamma_above * Df
         q_u = c * Nc * sc_ + q * Nq + 0.5 * gamma * B * Ng * sg_
         return {
@@ -319,6 +343,7 @@ def bearing_capacity(
         "Nc": Nc, "Nq": Nq, "Ngamma": Ng,
         "sc": sc, "sq": sq, "s_gamma": sg,
         "dc": dc, "dq": dq, "d_gamma": dg,
+        "ic": ic, "iq": iq, "i_gamma": ig,
         "method": method,
     }
 

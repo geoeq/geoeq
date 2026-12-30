@@ -229,7 +229,7 @@ def saturation(w=None, Gs=None, e=None, Vw=None, Vv=None):
     Examples
     --------
     >>> from geoeq.soil import properties as sp
-    >>> sp.saturation(w=0.25, Gs=2.65, e=0.80)
+    >>> round(sp.saturation(w=0.25, Gs=2.65, e=0.80), 6)
     0.828125
 
     >>> sp.saturation(Vw=0.25, Vv=0.50)
@@ -625,7 +625,7 @@ def relative_density(
     Examples
     --------
     >>> from geoeq.soil import properties as sp
-    >>> sp.relative_density(e=0.60, e_max=0.90, e_min=0.50)
+    >>> round(sp.relative_density(e=0.60, e_max=0.90, e_min=0.50), 2)
     0.75
 
     >>> sp.relative_density(rho=1600, rho_max=1800, rho_min=1400, kind="density")
