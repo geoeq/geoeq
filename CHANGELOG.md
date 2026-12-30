@@ -7,7 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ---
 
-## [Unreleased]
+## [0.2.0] - 2026-12-29
+
+This release corrects many formulas and adds US customary units. **Some
+results from 0.1.x were unsafe.** If you used one of the functions listed
+under "Fixed", repeat the calculation.
 
 ### Changed calls
 
@@ -50,6 +54,23 @@ These raise an error or need a new input where they used to return a number:
   Give 0 for both if the fines are non-plastic.
 - `cpt_sbt` raises an error for a single reading it cannot classify. In an
   array the zone and the description of such a reading are None.
+- `cpt_normalize` raises an error for a single `qt` that does not exceed
+  `sigma_v`, and gives nan for it in an array.
+- `bearing_capacity(method="terzaghi")` rejects an inclined load, which it
+  used to ignore, and every method rejects a negative inclination.
+
+### New warnings
+
+These still give a number, but it can be on the unsafe side:
+
+- `bearing_capacity(method="terzaghi")` for a rectangle: only the factors for
+  a square exist.
+- `"hansen"` and `"vesic"` with an inclined load: Meyerhof's inclination
+  factors are used.
+- `magnitude_scaling_factor(method="boulanger_idriss_2014")` below Mw 7.5:
+  the limit of 1.8 is for dense sand.
+- `depth_reduction` below 30 m (Liao and Whitman) or 34 m (Idriss).
+- `pile_settlement` without `Cp`: 0.03 is for driven piles, not bored ones.
 
 ### Fixed — recheck earlier results from these functions
 
@@ -83,6 +104,8 @@ Unsafe before (capacity or safety was overestimated):
   curve instead of the published chart.
 - `cpt_sbt`: gaps and readings with Qt below zero came out as zone 7,
   "Gravelly sand to dense sand".
+- `cpt_normalize`: a cone resistance below the overburden stress was changed
+  without notice, so such readings came out as organic soil.
 - `cpt_sbt_plot`: five of the six zone names stood in the wrong zone, so a
   clay could be read as a silt mixture.
 - `classify_uscs`: with 5 to 12 % fines and no `LL` and `PL`, the fines were
@@ -144,7 +167,8 @@ Other corrections:
 - `spt_friction_angle(method="peck")`: 1.1 degrees too low.
 - `classify_uscs`, `classify_aashto`: rounding noise could change the group
   of a soil exactly on a limit, such as 5 % fines or PI = 7.
-- `log_plot`: the depth axis was upside down for an even number of boreholes.
+- `log_plot`: the depth axis was upside down for an even number of boreholes,
+  and in `SoilProfile.plot` for a second profile on the same axes.
 - `hansen_80`: plotted sqrt(s/Q) instead of sqrt(s)/Q (32 kN for a 1000 kN
   pile).
 - `lefranc_test`: used the head as the cavity length; `method` was ignored.
@@ -182,8 +206,29 @@ DCP, Cetin, Ménard, Vesic, Nagaraj and the rectangle edge in
 
 ### Added
 
+- `geoeq.us`: the functions in US customary units (ft, lb, psf, pcf, kip),
+  with `us.Soil`, `us.SoilProfile`, `us.units(name)` and `us.convert(...)`.
+  Requested in [discussion 3](https://github.com/geoeq/geoeq/discussions/3).
+- `classify_usda` and `texture_triangle`: USDA soil texture.
+- `bearing_capacity` also returns the inclination factors.
 - `tests/test_independent_checks.py`: checks against equilibrium, numerical
   integration, separate derivations and hand calculations.
+- The docstring examples are now tested; 27 of them did not give the
+  result they showed.
+- Tests on GitHub for Python 3.9 to 3.13, a contributing guide and a form for
+  reporting wrong results.
+
+### Known limits
+
+- `spt_modulus` for clays uses constants that could not be traced to their
+  source. `pile_end_bearing(method="vesic")` is not Vesic's full formula and
+  is far on the safe side.
+- `settlement_immediate` has no length factor for rigid rectangles, and
+  `settlement_schmertmann` does not interpolate between square and strip.
+- `classify_usda` can pick the neighbouring class at exactly 20 % or 27 %
+  clay.
+- `preconsolidation` is a graphical estimate and tends to read high.
+- The examples in the PDF handbook have not all been recalculated.
 
 ### Planned
 

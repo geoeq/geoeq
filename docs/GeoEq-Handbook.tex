@@ -189,12 +189,12 @@ With code examples, worked problems, and figures.\par}
 
 \vfill
 
-{\large Version 0.1.2 \quad\textbar\quad May 2026\par}
+{\large Version 0.2.0 \quad\textbar\quad December 2026\par}
 \vspace{0.5cm}
 {\large Ripon Chandra Malo\par}
 {\small University of Utah\par}
 \vspace{1cm}
-{\small\itshape Licensed under the MIT License\par}
+{\small\itshape Licensed under the Apache License 2.0\par}
 \end{titlepage}
 
 % ============================================================================
@@ -204,8 +204,8 @@ With code examples, worked problems, and figures.\par}
 \vspace*{\fill}
 \noindent
 \copyright\ 2026 Ripon Chandra Malo. All rights reserved.\\[6pt]
-This handbook documents \texttt{geoeq} version 0.1.2, released
-May 2026. The software is distributed under the MIT License; see
+This handbook documents \texttt{geoeq} version 0.2.0, released
+December 2026. The software is distributed under the Apache License 2.0; see
 the \texttt{LICENSE} file in the source tree.\\[6pt]
 The author makes no warranty as to the fitness of these formulas
 for any particular purpose. Always verify critical calculations
@@ -213,7 +213,7 @@ against an authoritative source and apply appropriate engineering
 judgement.\\[1.4cm]
 \textbf{How to cite this work:}\\[4pt]
 Malo, R.~C. (2026). \emph{GeoEq Handbook: A Reference to the
-Geotechnical Engineering Python Library}, v0.1.2.
+Geotechnical Engineering Python Library}, v0.2.0.
 \\[1cm]
 \textbf{Typography.}\quad This handbook is set in Latin Modern
 Roman with TeX Gyre Heros for sans-serif and DejaVu Sans Mono for
@@ -288,7 +288,7 @@ the Python call, and the printed output.
 \section*{Conventions}
 \begin{itemize}[leftmargin=*]
 \item All quantities are in \textbf{SI units} unless explicitly
-      noted: \si{\kilo\newton}, \si{\kilo\pascal}, \si{\meter},
+      noted (US customary units: Section~\ref{sec:us}): \si{\kilo\newton}, \si{\kilo\pascal}, \si{\meter},
       \si{\radian} (angles in degrees on the API surface, internal
       computations in radians).
 \item \textbf{Depth} is positive downward, measured from the ground
@@ -420,6 +420,47 @@ FS_L = 0.58, liquefies = True
 That is four lines of imports plus four short blocks --- a
 complete geotechnical screen of a multi-layer site, ready for a
 report.
+
+\section{US customary units}\label{sec:us}
+
+\texttt{geoeq.us} has the same functions with the same arguments in
+US customary units. It converts the input to SI, calls the function
+described in this handbook, and converts the result back.
+
+\begin{lstlisting}
+from geoeq import us
+
+q = us.bearing_capacity(c=0, gamma=115, Df=5, B=6, L=6, phi=32)
+print(f"q_u = {q['q_u']:.0f} psf")
+S = us.settlement_primary(Cc=0.3, e0=1.0, H=10,
+                          sigma0=1000, delta_sigma=1000)
+print(f"S = {S:.1f} in")
+\end{lstlisting}
+\begin{lstlisting}[style=output]
+q_u = 31904 psf
+S = 5.4 in
+\end{lstlisting}
+
+\begin{center}
+\begin{tabular}{ll}
+\toprule
+Quantity & Unit \\
+\midrule
+Length, depth, footing size & ft \\
+Stress, strength, soil modulus & psf \\
+Unit weight & pcf \\
+Force, moment & lb, lb\,ft (walls: per ft of wall) \\
+Pile loads, pile modulus & kip, ksi \\
+Settlement & in \\
+Hydraulic conductivity, flow & ft/day, ft$^3$/day \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\texttt{us.units("name")} lists the units of one function and
+\texttt{us.convert(1.5, "tsf", "psf")} converts a value. Tests that
+ASTM reports in metric units (sieve, hydrometer, laboratory
+permeability) stay metric, and most plots are only in SI.
 
 % ============================================================================
 %  CHAPTER 2 -- SOIL PROPERTIES
@@ -1879,7 +1920,9 @@ Hansen / Vesic: piecewise-linear $k$-factor.
 
 \begin{funcbox}{ge.bearing\_inclination\_factors(beta, phi, c, method)}
 $i_c = i_q = (1 - \beta/90)^2$; $i_\gamma = (1 - \beta/\phi)^2$ for
-$\beta < \phi$ and $0$ beyond. Used for every \texttt{method}.
+$\beta < \phi$ and $0$ beyond. These are Meyerhof's factors; for Hansen and
+Vesic they are used with a warning, and Terzaghi's method takes no
+inclined load.
 \end{funcbox}
 
 \section{Ultimate and allowable capacity}

@@ -27,8 +27,8 @@ civil engineering python package. Apache 2.0 licensed. Free and open source. Web
 <p>
   <a href="https://geoeq.org"><img src="https://img.shields.io/badge/Docs-geoeq.org-27ae60?style=flat&logo=readthedocs&logoColor=white" alt="Documentation — geoeq.org"></a>
   <a href="https://github.com/geoeq/geoeq/stargazers"><img src="https://img.shields.io/github/stars/geoeq/geoeq?style=flat&color=e8a825&label=Stars" alt="GitHub stars"></a>
-  <img src="https://img.shields.io/badge/Tests-563_passing-27ae60?style=flat" alt="563 tests passing">
-  <img src="https://img.shields.io/badge/Functions-170+-1e4d8f?style=flat" alt="170+ geotechnical functions">
+  <a href="https://github.com/geoeq/geoeq/actions/workflows/tests.yml"><img src="https://github.com/geoeq/geoeq/actions/workflows/tests.yml/badge.svg" alt="Tests"></a>
+  <img src="https://img.shields.io/badge/Units-SI_and_US-1e4d8f?style=flat" alt="SI and US customary units">
 </p>
 
 <h3>Geotechnical engineering, solved in Python.</h3>
@@ -43,7 +43,7 @@ under a single flat namespace.</i></p>
   <a href="#capabilities"><b>Capabilities</b></a> ·
   <a href="https://geoeq.org"><b>Documentation</b></a> ·
   <a href="https://geoeq.org/user-guide.html"><b>User Guide</b></a> ·
-  <a href="https://geoeq.org/tutorials.html"><b>Tutorials</b></a>
+  <a href="https://docs.geoeq.org"><b>Tutorials</b></a>
 </p>
 
 </div>
@@ -52,7 +52,7 @@ under a single flat namespace.</i></p>
 
 ## What is GeoEq?
 
-**GeoEq is a free, open-source Python library for geotechnical engineering.** It provides 170+ validated functions for soil mechanics, site investigation, and foundation design — soil classification (USCS, AASHTO, USDA), SPT and CPT interpretation, bearing capacity, settlement, consolidation, slope stability, earth pressure, pile design, and earthquake liquefaction analysis — all under a single flat namespace (`import geoeq as ge`). Every formula cites its textbook or published source, and every function is tested against reference values.
+**GeoEq is a free, open-source Python library for geotechnical engineering.** It provides about 170 functions for soil mechanics, site investigation, and foundation design — soil classification (USCS, AASHTO, USDA), SPT and CPT interpretation, bearing capacity, settlement, consolidation, slope stability, earth pressure, pile design, and earthquake liquefaction analysis — all under a single flat namespace (`import geoeq as ge`), in SI or in [US customary units](#us-customary-units).
 
 GeoEq is built for **geotechnical engineers, civil engineers, students, and researchers** who want reproducible calculations in Python instead of spreadsheets.
 
@@ -82,7 +82,9 @@ ge.bearing_capacity(c=10, gamma=18, Df=1, B=2, phi=30, method="meyerhof")
 ge.liquefaction_fos(CSR=0.20, CRR=0.18, Mw=7.0)
 ```
 
-170+ validated functions. Plain dicts in, plain dicts out. Every formula cites its textbook source. Every function is tested against published values. No class hierarchies, no deep imports, no magic. Apache 2.0 licensed.
+Plain numbers in, plain dicts out. No class hierarchies, no deep imports, no magic. Apache 2.0 licensed.
+
+> **Upgrading from 0.1.x?** Version 0.2.0 corrects many formulas, some of which gave unsafe results. Read the [changelog](https://github.com/geoeq/geoeq/blob/main/CHANGELOG.md) and recheck earlier calculations with the functions it lists.
 
 ---
 
@@ -128,14 +130,48 @@ print(f"q_u = {bc['q_u']:.0f} kPa")    # q_u = 192 kPa
 csr = ge.liquefaction_csr(amax=0.25, sigma_v=120, sigma_v_eff=70, z=6, Mw=7.0)
 crr = ge.liquefaction_crr(N160cs=12, method="youd_2001")
 fs  = ge.liquefaction_fos(csr["CSR"], crr["CRR"], Mw=7.0)
-print(fs)   # {'FS': 0.58, 'liquefies': True, ...}
+print(fs)   # {'FS': 0.577..., 'liquefies': True, ...}
 ```
+
+---
+
+## US customary units
+
+`geoeq.us` has the same functions with the same arguments, in ft, lb, psf and pcf:
+
+```python
+from geoeq import us
+
+us.bearing_capacity(c=200, gamma=115, Df=3, B=5, phi=30)["q_u"]      # psf
+us.settlement_primary(Cc=0.3, e0=1.0, H=10, sigma0=1000, delta_sigma=1000)   # in
+
+p = us.SoilProfile([
+    (0, 10,  us.Soil("Sand", gamma=110)),
+    (10, 30, us.Soil("Clay", gamma=115, gamma_sat=122, c=500)),
+], water_table=10)
+p.effective_stress(20)               # psf
+
+us.units("bearing_capacity")         # lists the unit of every argument
+us.convert(1.5, "tsf", "psf")        # 3000 psf
+```
+
+| Quantity | Unit |
+| :-- | :-- |
+| Length, depth, footing size | ft |
+| Stress, strength, soil modulus | psf |
+| Unit weight | pcf |
+| Force, moment | lb, lb·ft (walls: per ft of wall) |
+| Pile loads · pile modulus | kip · ksi |
+| Settlement | in |
+| Hydraulic conductivity, flow | ft/day, ft³/day |
+
+Cone resistance is in psf too, so convert tsf first. Laboratory tests that ASTM reports in metric units (sieve, hydrometer, laboratory permeability) stay metric. Most plots have SI axes and are only in `geoeq`; `SoilProfile.plot()` works in both.
 
 ---
 
 ## Capabilities
 
-Full per-function reference at [geoeq.org](https://geoeq.org). Below is what ships in v0.1.3.
+Full per-function reference at [geoeq.org](https://geoeq.org). Below is what ships in v0.2.0.
 
 ### Soil Properties & Classification
 
@@ -146,7 +182,8 @@ Full per-function reference at [geoeq.org](https://geoeq.org). Below is what shi
 | `ge.saturation()` · `ge.water_content()` | Phase relations |
 | `ge.relative_density()` | D<sub>r</sub> from void ratio or dry density limits |
 | `ge.atterberg()` · `ge.activity()` · `ge.sensitivity()` · `ge.liquidity_index()` | Atterberg limits & index properties |
-| `ge.classify_uscs()` · `ge.classify_aashto()` · `ge.plasticity_chart()` | ASTM D2487 USCS · AASHTO M145 classification |
+| `ge.classify_uscs()` · `ge.classify_aashto()` · `ge.classify_usda()` | ASTM D2487 USCS · AASHTO M145 · USDA texture |
+| `ge.plasticity_chart()` · `ge.texture_triangle()` | Classification charts |
 
 ### Laboratory Testing
 
@@ -154,7 +191,7 @@ Full per-function reference at [geoeq.org](https://geoeq.org). Below is what shi
 | :-- | :-- |
 | **Grain size analysis** | `sieve_ana` · `hydro_ana` · `grain_size_plot` · `grain_d10/d30/d60` · `grain_Cu` · `grain_Cc` |
 | **Shear strength** | `direct_shear` · `triaxial` (UU/CU/CD) · `unconfined` · `mohr_circle` · `direct_shear_plot` |
-| **Consolidation** | `oedometer` · `preconsolidation` (Casagrande) · `compression_index` (6 methods) · `cv` (log-time & root-time) |
+| **Consolidation** | `oedometer` · `preconsolidation` (Casagrande) · `compression_index` (7 methods) · `cv` (log-time & root-time) |
 | **Compaction** | `proctor` · `zav_line` · `saturation_line` · `relative_compaction` · `proctor_plot` |
 | **Permeability** | `constant_head` · `falling_head` |
 | **Atterberg testing** | `liquid_limit_test` · `flow_curve_plot` |
@@ -234,7 +271,7 @@ p.plot()                 # publication-quality stress profile
 | **Validated inputs** | Physical meaningfulness checks (porosity ≤ 1, saturation ≤ 1) with clear error messages. |
 | **Traceable formulas** | Every docstring cites the textbook or paper. No mystery constants. |
 | **Plain returns** | `dict` results, Matplotlib figures. Inspect, slice, feed into Pandas. |
-| **Test-backed** | 563 tests across 170+ functions. Spot-checked against Das, Bowles, NCEER. |
+| **Test-backed** | Checked against equilibrium, numerical integration, hand calculations and published values, on every change. |
 | **Publication quality** | 300 DPI figures, semi-log axes, ASTM particle zones, out of the box. |
 | **Apache 2.0 forever** | Consulting, research, teaching, enterprise. Patent protection included. |
 
@@ -242,7 +279,7 @@ p.plot()                 # publication-quality stress profile
 
 ## Tutorials
 
-27 Jupyter notebooks covering all 163+ functions with synthetic data, step-by-step explanations, and real-world geotechnical problems:
+Notebooks with synthetic data and step-by-step explanations, written for v0.1; some calls changed in v0.2.0 (see the [changelog](https://github.com/geoeq/geoeq/blob/main/CHANGELOG.md)):
 
 | Chapter | Topic | Functions |
 | :-- | :-- | :-- |
@@ -256,7 +293,7 @@ p.plot()                 # publication-quality stress profile
 | 18–20 | Stress Analysis & Seepage | `boussinesq_*`, `darcy_flow`, `flow_net` |
 | 21–27 | Design (Bearing, Settlement, Piles, Slopes) | `bearing_capacity`, `settlement_*`, `bishop` |
 
-Browse notebooks: [`test_and_tutorial/`](test_and_tutorial/)
+Read them at [docs.geoeq.org](https://docs.geoeq.org).
 
 ---
 
@@ -266,7 +303,7 @@ Browse notebooks: [`test_and_tutorial/`](test_and_tutorial/)
 git clone https://github.com/geoeq/geoeq.git
 cd geoeq
 pip install -e ".[dev]"
-pytest                       # → 563 passed
+pytest                       # tests and docstring examples
 ```
 
 ---
@@ -275,7 +312,7 @@ pytest                       # → 563 passed
 
 ### What is the best Python library for geotechnical engineering?
 
-GeoEq is a purpose-built, open-source Python library covering the complete onshore geotechnical workflow — lab testing, site investigation, foundation design, and soil dynamics — in one flat API. Unlike general scientific libraries, every GeoEq function implements a specific, citable geotechnical method and is validated against textbook values.
+GeoEq is a purpose-built, open-source Python library covering the complete onshore geotechnical workflow — lab testing, site investigation, foundation design, and soil dynamics — in one flat API. Unlike general scientific libraries, every GeoEq function implements a specific, citable geotechnical method and cites its source.
 
 ### How do I calculate bearing capacity in Python?
 
@@ -301,6 +338,10 @@ fs  = ge.liquefaction_fos(csr["CSR"], crr["CRR"], Mw=7.0)
 
 GeoEq supports three systems: `ge.classify_uscs()` (Unified Soil Classification System, ASTM D2487), `ge.classify_aashto()` (AASHTO M145), and `ge.classify_usda()` (USDA soil texture triangle).
 
+### Does GeoEq work in US customary units?
+
+Yes, since v0.2.0. Use `from geoeq import us` and call the same functions in ft, psf, pcf and kips. See [US customary units](#us-customary-units).
+
 ### Is GeoEq free for commercial use?
 
 Yes. GeoEq is licensed under **Apache 2.0** — free for personal, academic, commercial, consulting, and enterprise use, with an explicit patent grant. No fees, no dual licensing.
@@ -311,13 +352,13 @@ Only `numpy`, `matplotlib`, and `scipy`. GeoEq runs on Python 3.9+ on Windows, m
 
 ### How is GeoEq different from a spreadsheet?
 
-Spreadsheets hide formulas in cells, break silently on edits, and are hard to review or reuse. GeoEq calculations are reproducible, version-controlled, unit-safe, textbook-cited, and test-backed — and produce publication-quality figures out of the box.
+Spreadsheets hide formulas in cells, break silently on edits, and are hard to review or reuse. GeoEq calculations are reproducible, version-controlled, source-cited, and test-backed — and produce publication-quality figures out of the box.
 
 ---
 
 ## Contributing
 
-Pull requests are welcome once the project reaches v1.0; until then, please open an issue first.
+Pull requests are welcome, corrections most of all. [CONTRIBUTING.md](https://github.com/geoeq/geoeq/blob/main/CONTRIBUTING.md) has the setup and the rules for formulas; for a new feature, please open an issue first.
 
 - **Formula bug or unit error?** [Open an issue](https://github.com/geoeq/geoeq/issues) with a textbook citation.
 - **Feature request?** Open an issue tagged `enhancement` with the use case.
@@ -332,7 +373,7 @@ Pull requests are welcome once the project reaches v1.0; until then, please open
   author       = {Malo, Ripon Chandra},
   title        = {GeoEq: A Python Library for Geotechnical Engineering},
   year         = {2026},
-  version      = {0.1.3},
+  version      = {0.2.0},
   url          = {https://github.com/geoeq/geoeq},
   license      = {Apache-2.0}
 }
