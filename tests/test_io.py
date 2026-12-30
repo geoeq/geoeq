@@ -73,10 +73,10 @@ GEF_SAMPLE = textwrap.dedent("""\
     #COMPANYID= TestCorp
     #COLUMN= 3
     #COLUMNINFO= 1, m, depth, 11
-    #COLUMNINFO= 2, MPa, qc, 1
-    #COLUMNINFO= 3, MPa, fs, 2
+    #COLUMNINFO= 2, MPa, qc, 2
+    #COLUMNINFO= 3, MPa, fs, 3
     #COLUMNSEPARATOR= ;
-    #COLUMNVOID= 1, -9999
+    #COLUMNVOID= 2, -9999
     #EOH=
     0.50; 2.10; 0.05
     1.00; 3.20; 0.08
@@ -113,3 +113,5 @@ def test_cpt_from_gef(tmp_path):
     assert len(c) == 3
     assert c.title == "t"
     np.testing.assert_allclose(c.depth, [0.5, 1.0, 1.5])
+    np.testing.assert_allclose(c.qc, [2100, 3200, np.nan])  # kPa
+    np.testing.assert_allclose(c.fs, [50, 80, 100])

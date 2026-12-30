@@ -763,21 +763,27 @@ ge.classify_uscs(LL=48, PL=22, gravel=5, sand=20, fines=75)
 {'group_symbol': 'CL', 'group_name': 'Lean clay'}
 \end{lstlisting}
 
-\subsection{\texttt{ge.classify\_aashto(LL, PL, grain\_res)}}
+\subsection{\texttt{ge.classify\_aashto(LL, PL, ...)}}
 \index{AASHTO}
 
-\begin{funcbox}{ge.classify\_aashto(LL, PL, grain\_res)}
+\begin{funcbox}{ge.classify\_aashto(LL, PL, gravel=0, sand=0, fines=None, passing\_40=None)}
 AASHTO M~145 group with the group index
 \[
 GI = (F - 35)\bigl[0.2 + 0.005(LL - 40)\bigr] + 0.01(F - 15)(PI - 10).
 \]
+A negative total counts as 0; A-2-6 and A-2-7 use the second part only.
+\texttt{gravel} is retained on the No.~10 sieve. \texttt{passing\_40} is
+needed for soils with at most 25\,\% fines and $PI \le 6$, to tell A-1,
+A-3 and A-2-4 apart.
 \end{funcbox}
 
 \begin{lstlisting}
-ge.classify_aashto(LL=48, PL=22, grain_res={"gravel":5,"sand":20,"fines":75})
+ge.classify_aashto(LL=48, PL=22, fines=75)
+ge.classify_aashto(LL=0, PL=0, sand=95, fines=5, passing_40=80)
 \end{lstlisting}
 \begin{lstlisting}[style=output]
-{'group': 'A-7-6', 'GI': 14, 'description': 'Clayey soils'}
+{'group': 'A-7-6', 'group_index': 19, 'description': 'Clayey soils'}
+{'group': 'A-3', 'group_index': 0, 'description': 'Fine sand'}
 \end{lstlisting}
 
 \subsection{\texttt{ge.plasticity\_chart(LL, PL, plot=True)}}
@@ -838,7 +844,7 @@ ASTM D6913; BS~1377-2; IS~2720-4.
 \subsection{Hydrometer analysis --- \texttt{ge.hydro\_ana()}}
 \index{hydrometer}
 
-\begin{funcbox}{ge.hydro\_ana(reading, time, T, Gs, Ws, Fm=1.0, Fz=0.0)}
+\begin{funcbox}{ge.hydro\_ana(reading, time, T, Gs=2.65, Ws=50, Cz=0)}
 ASTM D7928 hydrometer sedimentation. Stokes' law gives equivalent
 particle diameter:
 \[
@@ -846,7 +852,9 @@ D = \sqrt{\frac{18\,\eta(T)\,L_e}{(G_s - 1)\,\gammaw\,t}}\;[\text{mm}]
 \]
 with $L_e$ the effective depth, $\eta(T)$ viscosity of water at
 the test temperature, and $t$ elapsed time. Calibrated for the
-152H hydrometer.
+152H hydrometer, 15 to 30\,\textdegree C. The result is in percent of the
+soil in the hydrometer; \texttt{ge.process\_combined\_data()} multiplies it
+by the part of the sample that passed the No.~200 sieve.
 \end{funcbox}
 
 \begin{lstlisting}
@@ -1027,13 +1035,14 @@ a clear bend raises an error.
 \index{compression index}
 
 \begin{funcbox}{ge.compression\_index(method, **params)}
-Empirical correlations for $C_c$. Six methods provided:
+Empirical correlations for $C_c$:
 \begin{align*}
 \textbf{Terzaghi--Peck:} &\quad C_c = 0.009\,(LL - 10) \\
 \textbf{Azzouz:}         &\quad C_c = 0.40\,(e_0 - 0.25) \\
 \textbf{Skempton:}       &\quad C_c = 0.007\,(LL - 7) \\
 \textbf{Hough:}          &\quad C_c = 0.30\,(e_0 - 0.27) \\
 \textbf{Rendon-Herrero:} &\quad C_c = 0.141\,G_s^{1.2}\bigl((1+e_0)/G_s\bigr)^{2.38} \\
+\textbf{Koppula:}        &\quad C_c = 0.01\,w_n \\
 \textbf{Nagaraj-Murty:}  &\quad C_c = 0.2343\,(LL/100)\,G_s
 \end{align*}
 \end{funcbox}
@@ -1158,8 +1167,9 @@ k = \frac{a\,L}{A\,t}\ln\!\left(\frac{h_1}{h_2}\right).
 
 \begin{funcbox}{ge.cbr\_test(penetration, load)}
 California Bearing Ratio at 2.54~mm and 5.08~mm penetration,
-normalised against standard crushed-stone reactions
-(13.24~kN at 2.54~mm; 19.96~kN at 5.08~mm).
+normalised against standard crushed-stone reactions of 1000 and 1500~psi
+(13.34~kN at 2.54~mm; 20.02~kN at 5.08~mm for the standard piston). A curve
+that starts concave upward is first moved to its corrected zero point.
 \end{funcbox}
 
 \begin{lstlisting}
@@ -1168,7 +1178,8 @@ res = ge.cbr_test(penetration=[0, 0.5, 1.0, 2.54, 5.08, 7.62],
 print(res)
 \end{lstlisting}
 \begin{lstlisting}[style=output]
-{'CBR_2.54': 33.2, 'CBR_5.08': 36.1, 'CBR_design': 36.1}
+{'load_2_54': 4.54, 'CBR_2_54': 34.0, 'load_5_08': 7.29,
+ 'CBR_5_08': 36.4, 'CBR': 36.4, 'zero_offset': 0.125}
 \end{lstlisting}
 
 % ============================================================================
@@ -1218,17 +1229,19 @@ Skempton (1986); Seed et al.\ (1985).
 \begin{funcbox}{ge.spt\_n160(N60, sigma\_v, method)}
 Overburden-corrected blow count $(N_1)_{60} = C_N\,N_{60}$:
 \begin{align*}
-\textbf{Liao--Whitman (1986):}      & \quad C_N = \sqrt{p_a / \sigmavp},\;\; C_N \leq 2 \\
+\textbf{Liao--Whitman (1986):}      & \quad C_N = \sqrt{p_a / \sigmavp} \\
 \textbf{Skempton (1986), sand:}     & \quad C_N = \tfrac{2}{1 + \sigmavp/p_a} \\
 \textbf{Peck--Hanson--Thornburn:}   & \quad C_N = 0.77\,\log_{10}(2000/\sigmavp')
 \end{align*}
+$C_N \leq 1.7$, the limit for liquefaction work; change it with
+\texttt{cn\_max}.
 \end{funcbox}
 
 \begin{lstlisting}
 ge.spt_n160(N60=18, sigma_v=120, method="liao_whitman")
 \end{lstlisting}
 \begin{lstlisting}[style=output]
-16.55
+16.43
 \end{lstlisting}
 
 \subsection{\texttt{ge.spt\_n160cs(N160, FC)}}
@@ -1244,7 +1257,7 @@ with $\alpha, \beta$ piecewise-linear in fines content $FC$.
 \begin{funcbox}{ge.spt\_friction\_angle(N, sigma\_v, method)}
 Three correlations:
 \begin{align*}
-\textbf{Hatanaka--Uchida (1996):} & \quad \phi' = \sqrt{20\,(N_1)_{60}} + 20 \\
+\textbf{Hatanaka--Uchida (1996):} & \quad \phi' = \sqrt{15.4\,(N_1)_{60}} + 20 \\
 \textbf{Kulhawy--Mayne (1990):}   & \quad \phi' = \tan^{-1}\!\left[
                                     \tfrac{N_{60}}{12.2 + 20.3(\sigmavp/p_a)}\right]^{0.34} \\
 \textbf{Peck--Hanson--Thornburn:} & \quad \phi' = 27.1 + 0.30 N - 5.4\cdot10^{-4} N^2
@@ -1252,19 +1265,22 @@ Three correlations:
 \end{funcbox}
 
 \begin{lstlisting}
-ge.spt_friction_angle(N=15, sigma_v=80, method="hatanaka")
+ge.spt_friction_angle(N=15, method="hatanaka")
 \end{lstlisting}
 \begin{lstlisting}[style=output]
-33.2   # degrees
+35.2   # degrees
 \end{lstlisting}
 
 \subsection{\texttt{ge.spt\_su(N60, method, PI)}}
 
 \begin{funcbox}{ge.spt\_su(N60, method, PI)}
 \begin{align*}
-\textbf{Stroud (1974):} & \quad S_u = f_1\,N_{60},\quad f_1 \in [4,6] \\
+\textbf{Stroud (1974):} & \quad S_u = f_1\,N_{60} \\
 \textbf{Hara (1974):}   & \quad S_u = 29\,N_{60}^{0.72}
 \end{align*}
+Stroud's $f_1$ falls with plasticity: 6.4~kPa at $PI = 15$, 5.3 at 20,
+4.6 at 30 and 4.4 from 50 (read from the average line of Stroud \& Butler,
+1975). \texttt{PI} is required.
 \end{funcbox}
 
 \subsection{\texttt{ge.spt\_dr(N160, method="meyerhof")} and \texttt{ge.spt\_modulus(...)}}
@@ -1368,6 +1384,15 @@ Bjerrum (1972): $\mu_R$ vs.\ PI, reducing FVT $S_u$ to design.
 The six pressuremeter functions cover modulus, limit pressure,
 $S_u$, bearing capacity, settlement, and $K_0$ extraction per
 M\'enard (1975) and Baguelin et al.\ (1978).
+\texttt{pmt\_parameters} finds the elastic phase as the stiffest part of
+the curve; give \texttt{elastic\_range} to choose it yourself.
+\texttt{pmt\_bearing} takes $k_p$ from Fascicule 62-V (1993), with the
+soil, the depth and the shape:
+\begin{lstlisting}
+ge.pmt_bearing(pL=800, p0=100, sigma_v=50, shape="square",
+               soil="clay", De=1.0, B=2.0)["qu"]    # 680 kPa
+ge.pmt_su(pL=600, p0=100)                            # 70.8 kPa
+\end{lstlisting}
 
 \subsection{Plate-load test --- \texttt{ge.plt\_bearing / ge.plt\_subgrade\_modulus / ...}}
 
@@ -1394,7 +1419,17 @@ Hansen's 80\% criterion: fit $\sqrt{s}/Q = a\,s + b$ to the last part of
 the curve; $Q_u = 1/(2\sqrt{ab})$ at $s_u = b/a$.
 \end{funcbox}
 
-Plus De Beer, FHWA 5\%, Case method, Hiley, Danish formula, and ENR.
+\begin{funcbox}{ge.hiley(hammer\_weight, drop\_height, efficiency, set\_per\_blow, elastic\_compression, pile\_weight, restitution)}
+$Q_u = \dfrac{W h \eta}{s + c/2}\cdot\dfrac{W + e^2 P}{W + P}$, with $P$ the
+weight of the pile and its helmet.
+\end{funcbox}
+
+\begin{funcbox}{ge.beta\_integrity(force\_down, force\_up, shaft\_resistance=0)}
+Remaining cross-section $\beta = (1-\alpha)/(1+\alpha)$ with
+$\alpha = (R/2 - F_u)/(F_d - R)$ (Rausche \& Goble, 1979).
+\end{funcbox}
+
+Plus De Beer, FHWA 5\%, Case method, Danish formula, and ENR.
 
 \begin{lstlisting}
 loads = [0, 100, 250, 500, 800, 1100, 1400]
@@ -2034,7 +2069,7 @@ consolidation $U$ vs.\ time factor $T_v$. Generated by
 \section{At-rest coefficient}
 
 \begin{funcbox}{ge.K0(phi, OCR=1, method="jaky", PI=None)}\index{K0!at-rest}
-\textbf{Jaky (1944):} $K_0 = 1 - \sin\phi$.\\
+\textbf{Jaky (1944):} $K_0 = 1 - \sin\phi$, only for $\mathrm{OCR} = 1$.\\
 \textbf{Mayne \& Kulhawy (1982):}
 $K_0 = (1 - \sin\phi)\,\mathrm{OCR}^{\sin\phi}$.\\
 \textbf{Alpan (1967), NC clays:} $K_0 = 0.19 + 0.233\log_{10} PI$
@@ -2184,7 +2219,9 @@ ge.sheet_pile(gamma=18, H=4, phi=30)
 \section{End bearing}
 
 \begin{funcbox}{ge.pile\_end\_bearing(phi=None, sigma\_v\_eff=None, Su=None, method="meyerhof", c=None)}
-Sand: $q_p = \sigmavp\,N_q^*$. Clay: $q_p = 9\,S_u$ (Skempton).
+Sand: $q_p = \sigmavp\,N_q^* \leq 0.5\,p_a\,N_q^*\tan\phi$, with $N_q^*$
+from Meyerhof's table for piles (1976), $\phi = 20$ to $45^\circ$.
+Clay: $q_p = 9\,S_u$ (Skempton).
 \end{funcbox}
 
 \begin{lstlisting}
@@ -2192,7 +2229,7 @@ ge.pile_end_bearing(phi=35, sigma_v_eff=100, method="meyerhof")
 ge.pile_end_bearing(Su=100)
 \end{lstlisting}
 \begin{lstlisting}[style=output]
-{'q_p': 6311, 'Nq_star': 63.1, 'method': 'meyerhof'}
+{'q_p': 5006, 'Nq_star': 143.0, 'q_l': 5006, 'method': 'meyerhof'}
 {'q_p': 900, 'Nc_star': 9.0, 'method': 'skempton_clay'}
 \end{lstlisting}
 
@@ -2200,23 +2237,27 @@ ge.pile_end_bearing(Su=100)
 
 \begin{funcbox}{ge.pile\_skin\_friction(Su=None, sigma\_v\_eff=None, method="alpha", phi=None, ...)}
 \begin{itemize}
-\item $\alpha$ (clay, total): $f_s = \alpha S_u$ with $\alpha$ from
-      API RP~2A table.
+\item $\alpha$ (clay, total): $f_s = \alpha S_u$ with
+      $\alpha = 0.5\,\psi^{-0.5}$ for $\psi = S_u/\sigmavp \leq 1$ and
+      $0.5\,\psi^{-0.25}$ above, at most 1 (API RP~2A, 1993).
 \item $\beta$ (effective stress): $f_s = \beta\sigmavp$,
       $\beta = K\tan\delta$.
 \item $\lambda$ (offshore long piles):
-      $f_{s,\text{avg}} = \lambda(\bar{\sigmavp} + 2\bar{S_u})$.
+      $f_{s,\text{avg}} = \lambda(\bar{\sigmavp} + 2\bar{S_u})$, with
+      $\lambda$ from the embedded length \texttt{L}.
 \end{itemize}
 \end{funcbox}
 
 \begin{lstlisting}
-ge.pile_skin_friction(Su=20, method="alpha")        # soft clay
-ge.pile_skin_friction(Su=200, method="alpha")       # stiff clay
+ge.pile_skin_friction(Su=20, sigma_v_eff=100)       # soft clay
+ge.pile_skin_friction(Su=200, sigma_v_eff=100)      # stiff clay
+ge.pile_skin_friction(Su=50, sigma_v_eff=100, method="lambda", L=20)
 ge.pile_skin_friction(sigma_v_eff=100, method="beta", phi=30)
 \end{lstlisting}
 \begin{lstlisting}[style=output]
 {'f_s': 20.0,  'alpha': 1.00, 'method': 'alpha'}
-{'f_s': 70.0,  'alpha': 0.35, 'method': 'alpha'}
+{'f_s': 84.1,  'alpha': 0.42, 'method': 'alpha'}
+{'f_s': 34.6,  'lambda': 0.173, 'method': 'lambda'}
 {'f_s': 28.87, 'beta': 0.289, 'method': 'beta'}
 \end{lstlisting}
 
@@ -2366,11 +2407,15 @@ $A = 3230$, $F = (2.97 - e)^2/(1 + e)$ for angular grains and clay.
 
 \begin{funcbox}{ge.modulus\_reduction(strain, sigma\_m\_eff=100, PI=15, OCR=1)}
 Darendeli (2001):
-$G/\Gmax = 1 / (1 + (\gamma/\gamma_r)^{0.92})$.
+$G/\Gmax = 1 / (1 + (\gamma/\gamma_r)^{0.919})$.
+\texttt{method="vucetic\_dobry"} reads the 1991 chart instead.
 \end{funcbox}
 
 \begin{funcbox}{ge.damping\_ratio(strain, sigma\_m\_eff=100, PI=15, OCR=1)}
-$D = D_{\min} + (D_{\max} - D_{\min})(1 - G/\Gmax)$.
+Darendeli (2001):
+$D = b\,(G/\Gmax)^{0.1} D_{\text{Masing}} + D_{\min}$, with
+$b = 0.6329 - 0.0057 \ln N$ and $D_{\text{Masing}}$ from the area of the
+hysteresis loop.
 \end{funcbox}
 
 \begin{lstlisting}
@@ -2539,14 +2584,17 @@ groups["GEOL"]["data"][0]["GEOL_DESC"]  # 'Topsoil'
 \begin{funcbox}{ge.read\_gef(path, encoding="latin-1")}
 Reads the Dutch GEF header (\texttt{\#KEY= value} until
 \texttt{\#EOH=}) and the columnar data, applying
-\texttt{\#COLUMNVOID} placeholders as NaN.
+\texttt{\#COLUMNVOID} placeholders as NaN. A row that cannot be read
+raises an error.
 \end{funcbox}
 
 \section{CPT container --- \texttt{ge.CPT}}
 
 \begin{funcbox}{ge.CPT(depth, qc, fs, u2, title) \quad .from\_gef(path) \quad .from\_ags(path)}
 Light container around (depth, $q_c$, $f_s$, $u_2$) with two
-classmethods to load directly from file.
+classmethods to load directly from file. They find the columns by GEF
+quantity number or AGS heading and convert $q_c$, $f_s$ and $u_2$ to kPa.
+For an AGS file with several soundings, give \texttt{loca\_id}.
 \end{funcbox}
 
 \begin{lstlisting}

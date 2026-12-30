@@ -8,8 +8,8 @@ keys are:
 * ``#COLUMN`` -- number of data columns
 * ``#COLUMNINFO=  index, unit, name, quantity`` -- one per column
 * ``#COLUMNSEPARATOR`` -- field separator
-* ``#COLUMNVOID``  -- placeholder values to treat as NaN
-* ``#RECORDSEPARATOR`` -- line separator (often newline)
+* ``#COLUMNVOID=  index, value`` -- placeholder for "no reading", per column
+* ``#RECORDSEPARATOR`` -- end of a row (default a new line, often ``!``)
 
 Reference: NEN 5104 / GEF-CPT-Report -- https://publicwiki.deltares.nl/
 """
@@ -36,84 +36,98 @@ def read_gef(path, encoding: str = "latin-1") -> Dict:
     -------
     dict
         ``{'header': {...}, 'columns': [...], 'units': [...],
-        'data': {colname: ndarray, ...}}``.
+        'data': {colname: ndarray, ...}, 'column_info': [...]}``. The values
+        are as in the file, in the file's units, with voids as NaN. A name
+        that occurs twice gets ``_2`` added.
+
+    Raises
+    ------
+    ValueError
+        If a data row cannot be read, rather than leaving it out.
 
     Reference
     ---------
     NEN -- GEF file specification (CPT-Report).
     """
     path = Path(path)
-    text = path.read_text(encoding=encoding, errors="replace")
+    lines = path.read_text(encoding=encoding, errors="replace").splitlines()
 
     header: Dict[str, str] = {}
     column_info: List[dict] = []
-    sep = " "
-    void_values: List[float] = []
-    in_header = True
-    data_lines: List[str] = []
+    sep, record_sep = None, None
+    voids: List[tuple] = []
+    body: List[str] = []
 
-    for raw_line in text.splitlines():
+    for n, raw_line in enumerate(lines):
         line = raw_line.strip()
-        if in_header:
-            if line.startswith("#EOH"):
-                in_header = False
-                continue
-            if line.startswith("#"):
-                # parse #KEY= value
-                if "=" in line:
-                    key, _, value = line[1:].partition("=")
-                    key = key.strip().upper()
-                    value = value.strip()
-                    if key == "COLUMNSEPARATOR":
-                        sep = value if value else " "
-                    elif key == "COLUMNINFO":
-                        toks = [t.strip() for t in value.split(",")]
-                        if len(toks) >= 3:
-                            try:
-                                idx = int(toks[0])
-                            except ValueError:
-                                idx = len(column_info) + 1
-                            column_info.append({
-                                "index": idx,
-                                "unit": toks[1] if len(toks) > 1 else "",
-                                "name": toks[2] if len(toks) > 2 else f"col{idx}",
-                                "quantity": toks[3] if len(toks) > 3 else "",
-                            })
-                    elif key == "COLUMNVOID":
-                        toks = [t.strip() for t in value.split(",")]
-                        try:
-                            void_values.append(float(toks[-1]))
-                        except (ValueError, IndexError):
-                            pass
-                    else:
-                        header[key] = value
-        else:
-            if line:
-                data_lines.append(line)
-
-    # Parse data
-    rows = []
-    for line in data_lines:
-        parts = [p for p in line.replace("\t", " ").split(sep) if p] \
-            if sep != " " else line.split()
-        try:
-            vals = [float(p) for p in parts]
-            rows.append(vals)
-        except ValueError:
+        if line.startswith("#EOH"):
+            body = lines[n + 1:]
+            break
+        if not line.startswith("#") or "=" not in line:
             continue
+        key, _, value = line[1:].partition("=")
+        key, value = key.strip().upper(), value.strip()
+        toks = [t.strip() for t in value.split(",")]
+        if key == "COLUMNSEPARATOR":
+            sep = value or None
+        elif key == "RECORDSEPARATOR":
+            record_sep = value or None
+        elif key == "COLUMNINFO" and len(toks) >= 3:
+            idx = int(toks[0]) if toks[0].isdigit() else len(column_info) + 1
+            column_info.append({
+                "index": idx, "unit": toks[1], "name": toks[2],
+                "quantity": toks[3] if len(toks) > 3 else ""})
+        elif key == "COLUMNVOID" and len(toks) >= 2:
+            try:
+                voids.append((int(toks[0]), float(toks[1])))
+            except ValueError:
+                raise ValueError(
+                    f"{path.name}: cannot read '{line}'.") from None
+        else:
+            header[key] = value
 
-    arr = np.array(rows, dtype=float) if rows else \
-        np.empty((0, len(column_info)))
-    # Replace void values with NaN.
-    for v in void_values:
-        arr[arr == v] = np.nan
+    text = "\n".join(body)
+    if record_sep:
+        text = text.replace(record_sep, "\n")
 
     column_info.sort(key=lambda c: c["index"])
-    names = [c["name"] for c in column_info]
-    units = [c["unit"] for c in column_info]
-    data = {n: arr[:, i] for i, n in enumerate(names) if i < arr.shape[1]}
+    n_cols = max((c["index"] for c in column_info), default=0)
+    rows = []
+    for line in text.splitlines():
+        if not line.strip():
+            continue
+        if sep is None:
+            parts = line.split()
+        else:
+            parts = [p.strip() for p in line.split(sep)]
+            while parts and not parts[-1]:
+                parts.pop()
+        try:
+            vals = [float(p) if p else np.nan for p in parts]
+        except ValueError:
+            vals = []
+        if not vals or len(vals) < n_cols:
+            raise ValueError(
+                f"{path.name}: cannot read the data row '{line.strip()}' "
+                f"as {n_cols} numbers.")
+        rows.append(vals[:n_cols])
+
+    arr = np.array(rows, dtype=float).reshape(len(rows), n_cols)
+    for idx, void in voids:
+        if 1 <= idx <= n_cols:
+            column = arr[:, idx - 1]
+            column[np.isclose(column, void, rtol=1e-9, atol=1e-9)] = np.nan
+
+    data: Dict[str, np.ndarray] = {}
+    for c in column_info:
+        name, k = c["name"], 2
+        while c["name"] in data:
+            c["name"] = f"{name}_{k}"
+            k += 1
+        data[c["name"]] = arr[:, c["index"] - 1]
 
     return {
-        "header": header, "columns": names, "units": units,
+        "header": header, "columns": [c["name"] for c in column_info],
+        "units": [c["unit"] for c in column_info],
         "data": data, "column_info": column_info,
     }

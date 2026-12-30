@@ -59,29 +59,61 @@ def grain_Cc(data: Dict[str, np.ndarray]) -> float:
         return (d30**2) / (d60 * d10)
     return np.nan
 
-def process_combined_data(sieve_data: Optional[Dict] = None, hydro_data: Optional[Dict] = None) -> Dict[str, np.ndarray]:
-    """ Combine sieve and hydrometer results into one dataset. """
+def process_combined_data(
+    sieve_data: Optional[Dict] = None,
+    hydro_data: Optional[Dict] = None,
+    split: float = 0.075,
+) -> Dict[str, np.ndarray]:
+    """
+    Combine sieve and hydrometer results into one dataset.
+
+    The hydrometer percentages refer to the soil in the hydrometer. They are
+    multiplied by the part of the whole sample that this soil stands for, the
+    percent finer at ``split`` in the sieve data. Do not scale them yourself.
+
+    Args:
+        sieve_data: Result of sieve_ana ('opening', 'percent_finer').
+        hydro_data: Result of hydro_ana ('diameter', 'percent_finer').
+        split: Sieve opening (mm) that the hydrometer soil has passed.
+            Default 0.075 (No. 200); 2.0 for soil passing No. 10.
+
+    Returns:
+        Dict with 'diameter' (mm, descending) and 'percent_finer' (%) of the
+        whole sample. Hydrometer points coarser than ``split`` are left out.
+    """
+    if not sieve_data and not hydro_data:
+        raise ValueError("Must provide at least sieve or hydrometer data.")
+
     d_list = []
     p_list = []
-    
     if sieve_data:
-        d_list.append(sieve_data["opening"])
-        p_list.append(sieve_data["percent_finer"])
-    
+        opening = np.asarray(sieve_data["opening"], dtype=float)
+        finer = np.asarray(sieve_data["percent_finer"], dtype=float)
+        d_list.append(opening)
+        p_list.append(finer)
+
     if hydro_data:
-        d_list.append(hydro_data["diameter"])
-        p_list.append(hydro_data["percent_finer"])
-        
-    if not d_list:
-        raise ValueError("Must provide at least sieve or hydrometer data.")
-        
+        d = np.asarray(hydro_data["diameter"], dtype=float)
+        p = np.asarray(hydro_data["percent_finer"], dtype=float)
+        if sieve_data:
+            at_split = np.isclose(opening, split, rtol=0.02)
+            if not at_split.any():
+                raise ValueError(
+                    f"The sieve data have no {split} mm sieve, so the "
+                    "hydrometer part of the sample is not known. Set split "
+                    "to the sieve that the hydrometer soil has passed.")
+            p = p * finer[at_split][0] / 100.0
+            p, d = p[d < split], d[d < split]
+            if split > opening[opening > 0].min():
+                # Sieved below the split as well: keep the sieve points.
+                finest = opening[opening > 0].min()
+                p, d = p[d < finest], d[d < finest]
+        d_list.append(d)
+        p_list.append(p)
+
     all_d = np.concatenate(d_list)
     all_p = np.concatenate(p_list)
-    
-    # Sort and remove duplicates if needed? 
-    # Usually we leave both and sort by D descending.
     idx = np.argsort(all_d)[::-1]
-    
     return {
         "diameter": all_d[idx],
         "percent_finer": all_p[idx]

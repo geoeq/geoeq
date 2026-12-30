@@ -114,8 +114,13 @@ class TestCompressionIndex:
         assert compression_index("skempton", LL=50) == pytest.approx(0.301, rel=1e-3)
 
     def test_rendon(self):
+        # Cc = 0.141 * 2.7^1.2 * (2 / 2.7)^2.38 = 0.227
+        assert compression_index("rendon", e0=1.0, Gs=2.7) == pytest.approx(
+            0.2273, abs=1e-4)
+
+    def test_koppula(self):
         # Cc = 0.01 * 45 = 0.45
-        assert compression_index("rendon", wn=45) == pytest.approx(0.45, rel=1e-3)
+        assert compression_index("koppula", wn=45) == pytest.approx(0.45, rel=1e-3)
 
     def test_nishida(self):
         # Cc = 1.15 * (0.8 - 0.35) = 0.5175

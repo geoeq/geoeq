@@ -193,7 +193,7 @@ Full per-function reference at [geoeq.org](https://geoeq.org). Below is what shi
 | :-- | :-- |
 | `gmax()` · `gmax_hardin()` | Small-strain shear modulus G<sub>max</sub> |
 | `modulus_reduction()` | G/G<sub>max</sub> — Darendeli (2001), Vucetic-Dobry (1991) |
-| `damping_ratio()` | Equivalent-linear damping (Darendeli, Hardin-Drnevich) |
+| `damping_ratio()` | Equivalent-linear damping (Darendeli 2001, Vucetic-Dobry 1991) |
 | `depth_reduction()` | r<sub>d</sub> — Idriss (1999), Liao-Whitman (1986), Cetin (2004) |
 | `liquefaction_csr()` | Cyclic stress ratio (Seed-Idriss 1971) |
 | `liquefaction_crr()` | CRR — Youd (2001), Idriss-Boulanger (2008), Andrus-Stokoe (2000) |

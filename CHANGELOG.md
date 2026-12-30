@@ -23,11 +23,60 @@ These raise an error or need a new input where they used to return a number:
   layers that do not cover the influence depth, `density(mass, volume)` any
   kind but bulk, `wall_bearing` an eccentricity of B/2 or more, and
   `direct_shear`, `triaxial` and `mohr_circle` a falling envelope.
+- `pile_skin_friction`: `"alpha"` needs `sigma_v_eff` (or your own `alpha`),
+  `"lambda"` needs the embedded length `L` (or `layer_thicknesses`).
+- `pile_end_bearing(method="meyerhof")` takes phi from 20 to 45 degrees only.
+- `hiley` needs `pile_weight` and `restitution`.
+- `beta_integrity` is now the beta method and takes `force_down`, `force_up`
+  and `shaft_resistance`. The old length ratio is `pile_length_ratio`.
+- `K0` with an `OCR` other than 1 needs `method="mayne"`.
+- `spt_su(method="stroud")` needs `PI`; `spt_friction_angle(method="kulhawy")`
+  needs `sigma_v`, and N60 without overburden correction.
+- `pmt_bearing` needs `soil`, and `B` when `De` is given. `pmt_parameters`
+  rejects falling pressures (leave out unload-reload loops).
+- `classify_aashto` needs `passing_40` for soils with at most 25 % fines and
+  PI up to 6, unless the other values leave only one group.
+- `process_combined_data` now scales the hydrometer part to the whole sample.
+  Do not scale it yourself any more.
+- `compression_index(method="rendon")` needs `e0` and `Gs`; `0.01 wn` is now
+  `method="koppula"`.
+- `cbr_test`, `field_cbr_test`: nan at 5.08 mm, or an error at 2.54 mm, when
+  the readings end before.
+- `CPT.from_gef`, `CPT.from_ags`: always kPa. Unknown units, missing columns
+  and unreadable rows raise an error, and so does an AGS file with several
+  soundings unless you give `loca_id`.
+- `method="vucetic_dobry"` ends at 1 % strain, like the chart.
 
 ### Fixed — recheck earlier results from these functions
 
 Unsafe before (capacity or safety was overestimated):
 
+- `pile_end_bearing`: used the bearing factor of a shallow footing without a
+  limit (2.7 times too high for phi = 35 at 400 kPa). It now uses Meyerhof's
+  table for piles with his limiting tip resistance.
+- `pile_skin_friction`: `"lambda"` was 0.3 for every length (2.2 times too
+  high at 30 m); `"alpha"` depended on Su only and now follows API RP 2A with
+  Su / sigma'_v. `layer_thicknesses` was ignored.
+- `hiley`: left out the energy lost in the impact (1.46 times too high in one
+  case).
+- `K0`: ignored `OCR` with the default method.
+- `spt_su(method="stroud")`: the factor rose with plasticity; it falls (about
+  1.4 times too high for PI = 50).
+- `spt_friction_angle`: `"hatanaka"`, the default, lacked the conversion to
+  60 % energy (40.0 instead of 37.5 degrees at N = 20).
+- `spt_n160`: CN was capped at 2.0; now 1.7, or your own `cn_max`.
+- `pmt_parameters`: fitted the whole curve instead of the elastic part, and
+  the limit pressure ignored the volume needed to reach the borehole wall.
+- `pmt_bearing`: used the same factor for every soil and depth. It now follows
+  Fascicule 62-V.
+- `pmt_su`: divided by 5.5 for every clay (about 1.7 times too high in stiff
+  clay). `method="menard"` still does.
+- `pmt_settlement`: added the 10 to 20 % for footings with little embedment
+  (`De`). The table of alpha in `pmt_modulus` was wrong.
+- `damping_ratio`: a straight line in G/Gmax instead of Darendeli's equation
+  (1.1 to 1.7 times too much damping). `N_cycles` was ignored.
+- `modulus_reduction`, `damping_ratio` with `method="vucetic_dobry"`: a rough
+  curve instead of the published chart.
 - `bearing_capacity`: with B > L the long side was used in the width and
   depth terms (up to 40 % too high). The shorter side is now the width.
 - `earth_pressure` with cohesion: the tension zone was subtracted from the
@@ -71,6 +120,18 @@ Unsafe before (capacity or safety was overestimated):
 
 Other corrections:
 
+- `CPT.from_gef`, `CPT.from_ags`: MPa was passed on as kPa, and real files
+  gave NaN or zeros because the columns were not found. `read_gef` lost every
+  row that ended in `!`, and applied one column's void value to all.
+- `classify_aashto`: clean fine sand came out as A-1-a instead of A-3, the
+  No. 10 and No. 40 limits were missing, and a negative group index part was
+  dropped.
+- `hydro_ana`: temperature correction from the published table; a decimal
+  temperature was cut off when the readings were whole numbers.
+- `cbr_test`, `field_cbr_test`: added the zero correction, use `area`, and no
+  longer extrapolate. The standard loads were 0.8 % low.
+- `compression_index(method="rendon")`: was another author's formula.
+- `spt_friction_angle(method="peck")`: 1.1 degrees too low.
 - `hansen_80`: plotted sqrt(s/Q) instead of sqrt(s)/Q (32 kN for a 1000 kN
   pile).
 - `lefranc_test`: used the head as the cavity length; `method` was ignored.

@@ -61,8 +61,10 @@ def gmax_curves_plot(
     ax2.set_ylabel(r"Damping ratio $D$ (\%), dashed")
     ax1.set_ylim(0, 1.05)
     ax2.set_ylim(0, 30)
+    source = ("Darendeli (2001)" if method.lower() == "darendeli"
+              else "Vucetic & Dobry (1991)")
     ax1.set_title(
-        f"Modulus reduction + damping — Darendeli (2001), "
+        f"Modulus reduction + damping — {source}, "
         f"$\\sigma'_m={sigma_m_eff}$ kPa, OCR$={OCR}$")
     ax1.grid(True, which="both", alpha=0.3)
     ax1.legend(loc="center left", fontsize=9)

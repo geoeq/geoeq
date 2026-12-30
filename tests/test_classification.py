@@ -142,19 +142,16 @@ class TestClassifyAASHTO:
     """Tests for classify_aashto() against Das (2021) Table 4.4."""
 
     def test_a1a_stone_fragments(self):
-        result = classify_aashto(LL=25, PL=20, gravel=60, sand=30, fines=10)
+        result = classify_aashto(LL=25, PL=20, gravel=60, sand=30, fines=10,
+                                 passing_40=20)
         assert result["group"] == "A-1-a"
         assert result["group_index"] == 0
 
     def test_a3_fine_sand(self):
-        # fines <= 10, PI = 0 (NP), but need LL > 40 or PI > 6 to skip A-1
-        # A-3 is non-plastic fine sand: use NP with fines just right
-        # Actually A-1-a catches LL<=40, PI<=6, fines<=15 first.
-        # A-3 requires fines<=10 AND NP. Per Das Table 4.4 the distinguishing
-        # factor for A-3 vs A-1 is % passing No. 40 (>51%), which we don't
-        # model. With our simplified check, test the A-1-a path instead.
-        result = classify_aashto(LL=0, PL=0, gravel=5, sand=90, fines=5)
-        assert result["group"] == "A-1-a"
+        # Non-plastic, fines <= 10, and more than 51 % passing No. 40
+        result = classify_aashto(LL=0, PL=0, gravel=5, sand=90, fines=5,
+                                 passing_40=80)
+        assert result["group"] == "A-3"
 
     def test_a4_silty(self):
         # fines > 35, LL <= 40, PI <= 10

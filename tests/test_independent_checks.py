@@ -325,7 +325,7 @@ def test_pile_settlement_needs_qp_ult():
     ("strip", 5.629),    # (1.2*sqrt(2.65*3.3333) + 1.5) / 900 m
 ])
 def test_pmt_settlement_menard_hand_values(shape, mm):
-    s = ge.pmt_settlement(q=150, B=2.0, Em=15000, shape=shape)
+    s = ge.pmt_settlement(q=150, B=2.0, Em=15000, shape=shape, De=2.0)
     assert s * 1000 == pytest.approx(mm, abs=0.002)
 
 
@@ -751,3 +751,399 @@ def test_liquefaction_chart_shades_where_the_factor_of_safety_is_low(Mw):
         FS = ge.liquefaction_fos(CSR=CSR, CRR=CRR, Mw=Mw)["FS"]
         assert zone.contains_point((15, CSR)) == (FS < 1)
     plt.close("all")
+
+
+# --- Piles --------------------------------------------------------------------
+
+@pytest.mark.parametrize("phi, Nq", [(20, 12.4), (30, 56.7), (35, 143),
+                                     (40, 346), (45, 930)])
+def test_meyerhof_pile_factor_and_its_limit(phi, Nq):
+    # The limit 0.5 pa Nq* tan(phi) is reached at sigma'_v = 0.5 pa tan(phi)
+    at_limit = 50 * np.tan(np.radians(phi))
+    shallow = ge.pile_end_bearing(phi=phi, sigma_v_eff=at_limit / 2)
+    deep = ge.pile_end_bearing(phi=phi, sigma_v_eff=10 * at_limit)
+    assert shallow["q_p"] == pytest.approx(Nq * at_limit / 2)
+    assert deep["q_p"] == pytest.approx(Nq * at_limit)
+
+
+def test_meyerhof_pile_factor_outside_the_table():
+    with pytest.raises(ValueError, match="20 to 45"):
+        ge.pile_end_bearing(phi=48, sigma_v_eff=100)
+
+
+@pytest.mark.parametrize("Su, sv", [(25, 100), (60, 60), (25, 20), (200, 80)])
+def test_api_alpha_in_its_other_form(Su, sv):
+    # f = 0.5 sqrt(Su sv) or 0.5 Su^0.75 sv^0.25, whichever is larger, <= Su
+    f = min(Su, max(0.5 * (Su * sv) ** 0.5, 0.5 * Su ** 0.75 * sv ** 0.25))
+    assert ge.pile_skin_friction(Su=Su, sigma_v_eff=sv)["f_s"] == (
+        pytest.approx(f))
+
+
+@pytest.mark.parametrize("L, lam", [(10, 0.245), (20, 0.173), (30, 0.136),
+                                    (12.5, 0.2225), (90, 0.110)])
+def test_lambda_falls_with_the_pile_length(L, lam):
+    f = ge.pile_skin_friction(Su=40, sigma_v_eff=90, method="lambda", L=L)
+    assert f["f_s"] == pytest.approx(lam * 170)
+
+
+def test_lambda_layers_are_averaged_by_thickness():
+    layered = ge.pile_skin_friction(
+        Su=[20, 60], sigma_v_eff=[30, 110], method="lambda",
+        layer_thicknesses=[5, 15])
+    assert layered["f_s"] == pytest.approx(0.173 * (90 + 2 * 50))
+    with pytest.raises(ValueError, match="length"):
+        ge.pile_skin_friction(Su=50, sigma_v_eff=100, method="lambda")
+    with pytest.raises(ValueError, match="layer_thicknesses"):
+        ge.pile_skin_friction(Su=50, sigma_v_eff=100, layer_thicknesses=[1])
+
+
+@pytest.mark.parametrize("P, e", [(30, 0.4), (120, 0.25), (50, 0.0)])
+def test_hiley_keeps_the_energy_left_after_the_impact(P, e):
+    # Two bodies collide: momentum is kept, the speeds separate with e.
+    W, v = 50.0, 5.0
+    v_pile = (1 + e) * W * v / (W + P)
+    v_hammer = v_pile - e * v
+    assert W * v_hammer + P * v_pile == pytest.approx(W * v)
+    left = (W * v_hammer ** 2 + P * v_pile ** 2) / (W * v ** 2)
+    res = ge.hiley(W, 1.5, 0.85, 0.010, 0.005, pile_weight=P, restitution=e)
+    # Work: set, plus half the elastic compression
+    assert res["Qu_hiley"] * 0.0125 == pytest.approx(W * 1.5 * 0.85 * left)
+
+
+def test_hiley_needs_the_pile_weight():
+    with pytest.raises(ValueError, match="pile_weight"):
+        ge.hiley(50, 1.5, 0.85, 0.010, 0.005)
+
+
+@pytest.mark.parametrize("ratio", [1.0, 0.85, 0.5, 0.2])
+def test_beta_is_the_impedance_ratio(ratio):
+    # Reflection of a wave where the impedance changes from 1 to ratio
+    Fu = 2000 * (ratio - 1) / (ratio + 1)
+    res = ge.beta_integrity(force_down=2000, force_up=Fu)
+    assert res["beta"] == pytest.approx(ratio)
+
+
+def test_beta_of_a_sound_pile_with_shaft_resistance():
+    # A shaft resistance R sends R/2 back up; that is no damage.
+    res = ge.beta_integrity(force_down=2000, force_up=200,
+                            shaft_resistance=400)
+    assert res["beta"] == pytest.approx(1.0)
+
+
+# --- At-rest pressure and SPT -------------------------------------------------
+
+def test_K0_does_not_ignore_the_overconsolidation_ratio():
+    assert ge.K0(30, OCR=4, method="mayne") == pytest.approx(1.0)
+    assert ge.K0(30) == pytest.approx(0.5)
+    for kwargs in ({"OCR": 4}, {"OCR": 4, "method": "alpan", "PI": 20},
+                   {"OCR": 0.5, "method": "mayne"}):
+        with pytest.raises(ValueError, match="OCR"):
+            ge.K0(30, **kwargs)
+
+
+def test_stroud_factor_falls_with_plasticity():
+    f1 = [ge.spt_su(1, PI=PI) for PI in (15, 20, 25, 30, 40, 60)]
+    assert all(a >= b for a, b in zip(f1, f1[1:]))
+    # Stroud's own summary: over 6 kPa at low, 4 to 5 kPa for 35 < PI < 65
+    assert f1[0] > 6
+    assert 4 <= f1[-1] <= f1[-2] <= 5
+    with pytest.raises(ValueError):
+        ge.spt_su(10, PI=5)
+
+
+def test_kulhawy_mayne_needs_the_stress():
+    # (20 / (12.2 + 20.3 * 0.25))^0.34 = 1.0511, arctan = 46.4 degrees
+    assert ge.spt_friction_angle(20, 25, method="kulhawy") == pytest.approx(
+        46.4, abs=0.05)
+    with pytest.raises(ValueError, match="sigma_v"):
+        ge.spt_friction_angle(20, method="kulhawy")
+
+
+def test_hatanaka_energy_conversion():
+    # Written as sqrt(20 N1) + 20 for blow counts at 78 % energy
+    N78 = np.array([5, 10, 20])
+    N60 = N78 * 78 / 60
+    np.testing.assert_allclose(ge.spt_friction_angle(N60),
+                               np.sqrt(20 * N78) + 20, atol=0.03)
+
+
+@pytest.mark.parametrize("N, phi", [(4, 28), (10, 30), (30, 36), (50, 41)])
+def test_peck_friction_angle_table(N, phi):
+    assert ge.spt_friction_angle(N, method="peck") == pytest.approx(
+        phi, abs=0.5)
+
+
+def test_overburden_factor_near_the_surface():
+    for method in ("liao_whitman", "peck"):
+        assert ge.spt_n160(10, 10, method=method) == pytest.approx(17)
+
+
+# --- Pressuremeter ------------------------------------------------------------
+
+def _menard_curve(p0=100, pf=600, v1=150, v2=230, pL=1000, V0=535,
+                  v_end=700):
+    """Contact phase, straight elastic phase, then p linear in 1/v."""
+    p = [0, p0 / 2] + list(np.linspace(p0, pf, 6))
+    v = [0, 0.8 * v1] + list(np.linspace(v1, v2, 6))
+    plastic = np.linspace(v2, v_end, 8)[1:]
+    inv = (1 / v2 - 1 / plastic) / (1 / v2 - 1 / (V0 + 2 * v1))
+    return np.append(p, pf + (pL - pf) * inv), np.append(v, plastic)
+
+
+@pytest.mark.parametrize("v_end", [700, 900])  # below and beyond 835 cm3
+def test_pmt_parameters_recovers_a_known_curve(v_end):
+    p, v = _menard_curve(v_end=v_end)
+    res = ge.pmt_parameters(p, v)
+    assert (res["p0"], res["pf"]) == pytest.approx((100, 600))
+    # E = 2 (1 + 0.33) (535 + 190) * 500 / 80
+    assert res["Em"] == pytest.approx(12053, abs=1)
+    assert res["pL"] == pytest.approx(1000, rel=0.01)
+    assert res["pL_extrapolated"] == (v_end < 835)
+
+
+def test_pmt_parameters_options():
+    p, v = _menard_curve()
+    own = ge.pmt_parameters(p, v, elastic_range=(200, 500))
+    assert (own["p0"], own["pf"]) == (200, 500)
+    assert own["Em"] == pytest.approx(12053, abs=1)
+    assert ge.pmt_parameters(p, v, V0=790)["Em"] == pytest.approx(
+        2.66 * 980 * 500 / 80)
+    with pytest.raises(ValueError, match="increase"):
+        ge.pmt_parameters([0, 50, 100, 60, 150, 200], [0, 10, 20, 18, 30, 40])
+    # Stopped inside the elastic phase: no limit pressure
+    assert np.isnan(ge.pmt_parameters(p[:8], v[:8])["pL"])
+
+
+@pytest.mark.parametrize("kwargs, k", [
+    (dict(soil="clay"), 0.8),                                   # surface
+    (dict(soil="clay", shape="square", De=2, B=2), 1.0),        # 0.8 * 1.25
+    (dict(soil="clay", shape="strip", De=2, B=2), 0.92),        # 0.8 * 1.15
+    (dict(soil="sand", category="C", shape="square", De=2, B=2), 1.8),
+    (dict(soil="gravel", category="B", shape="rectangle", De=1, B=2, L=4),
+     1.2),                                                      # 1 + .5*.8*.5
+    (dict(soil="chalk", category="B", shape="strip"), 1.3),
+])
+def test_pmt_bearing_factor_by_hand(kwargs, k):
+    res = ge.pmt_bearing(pL=1100, p0=100, sigma_v=40, **kwargs)
+    assert res["k"] == pytest.approx(k)
+    assert res["qu"] == pytest.approx(40 + 1000 * k)
+
+
+def test_pmt_bearing_category_from_the_limit_pressure():
+    found = [ge.pmt_bearing(pL, 50, 20, soil="clay")["category"]
+             for pL in (500, 1500, 2200, 2600)]
+    assert found == ["A", "B", "B", "C"]
+    for bad in ({}, {"soil": "clay", "De": 1}, {"soil": "clay", "p0": 900}):
+        with pytest.raises(ValueError):
+            ge.pmt_bearing(**{"pL": 800, "p0": 100, "sigma_v": 50, **bad})
+
+
+def test_pmt_su_ratio_grows_with_strength():
+    # FHWA: pL*/su about 5.5 below 50 kPa and about 10 near 150 kPa
+    assert 5 < 250 / ge.pmt_su(250, 0) < 6.5
+    assert 9 < 1500 / ge.pmt_su(1500, 0) < 10
+
+
+def test_pmt_settlement_of_shallow_footings():
+    deep, half, surface = (
+        ge.pmt_settlement(150, 2.0, 15000, De=De) for De in (2.0, 1.0, 0))
+    assert half / deep == pytest.approx(1.1)
+    assert surface / deep == pytest.approx(1.2)
+    assert ge.pmt_settlement(150, 2.0, 15000, De=9) == pytest.approx(deep)
+
+
+# --- Damping ------------------------------------------------------------------
+
+def _masing_damping(x, a):
+    """Damping (%) of the Masing loop of tau = x / (1 + x^a), integrated."""
+    def tau(g):
+        return g / (1 + g ** a)
+    area = 8 * (quad(tau, 0, x)[0] - x * tau(x) / 2)
+    return 100 * area / (4 * np.pi * x * tau(x) / 2)
+
+
+@pytest.mark.parametrize("strain", [1e-6, 1e-5, 1e-4, 1e-3, 1e-2])
+@pytest.mark.parametrize("PI, sigma", [(0, 100), (50, 400)])
+def test_darendeli_damping_against_the_loop_area(strain, PI, sigma):
+    s = sigma / 101.325
+    gamma_r = s ** 0.3483 * (0.0352 + 0.0010 * PI) / 100
+    G = 1 / (1 + (strain / gamma_r) ** 0.919)
+    D_min = s ** -0.2889 * (0.8005 + 0.0129 * PI)
+    b = 0.6329 - 0.0057 * np.log(10)
+    D = b * G ** 0.1 * _masing_damping(strain / gamma_r, 0.919) + D_min
+    # Darendeli replaces the integral by a cubic fit, good to 0.3 % damping
+    assert ge.damping_ratio(strain, sigma, PI) * 100 == pytest.approx(
+        D, abs=0.3)
+
+
+def test_darendeli_damping_at_its_limits():
+    small = ge.damping_ratio(0, 100, 0)
+    assert small == pytest.approx(0.00804, abs=1e-5)
+    assert ge.damping_ratio(1e-12, 100, 0) == pytest.approx(small)
+    with pytest.raises(ValueError, match="cycles"):
+        ge.damping_ratio(1e-4, N_cycles=0)
+    with pytest.raises(ValueError, match="Hz"):
+        ge.damping_ratio(1e-4, freq_Hz=0.01)
+
+
+@pytest.mark.parametrize("strain, PI, G, D", [
+    (1e-3, 0, 0.26, 0.150), (1e-4, 15, 0.81, 0.045), (1e-3, 50, 0.67, 0.062),
+    (1e-2, 200, 0.53, 0.081), (1e-4, 40, 0.925, 0.0335),
+])
+def test_vucetic_dobry_chart(strain, PI, G, D):
+    vd = {"PI": PI, "method": "vucetic_dobry"}
+    assert ge.modulus_reduction(strain, **vd) == pytest.approx(G)
+    assert ge.damping_ratio(strain, **vd) == pytest.approx(D)
+    with pytest.raises(ValueError):
+        ge.damping_ratio(0.05, **vd)
+
+
+# --- CPT files ----------------------------------------------------------------
+
+GEF = """#GEFID= 1, 1, 0
+#COLUMN= 4
+#COLUMNINFO= 1, m, Sondeertrajectlengte, 1
+#COLUMNINFO= 2, MPa, Conusweerstand, 2
+#COLUMNINFO= 3, MPa, Plaatselijke wrijving, 3
+#COLUMNINFO= 4, MPa, Waterspanning, 6
+#COLUMNVOID= 1, -1
+#COLUMNVOID= 3, 0
+#COLUMNSEPARATOR= ;
+#RECORDSEPARATOR= !
+#EOH=
+1.00;2.5;0.02;0;!
+1.02;3.0;0;0.01;!
+"""
+
+
+def test_gef_columns_are_found_by_quantity_number(tmp_path):
+    path = tmp_path / "s.gef"
+    path.write_text(GEF)
+    c = ge.CPT.from_gef(path)
+    np.testing.assert_allclose(c.depth, [1.00, 1.02])
+    np.testing.assert_allclose(c.qc, [2500, 3000])
+    np.testing.assert_allclose(c.fs, [20, np.nan])  # void of column 3 only
+    np.testing.assert_allclose(c.u2, [0, 10])
+
+
+@pytest.mark.parametrize("old, new, message", [
+    ("3.0;0;", "3,0;0;", "cannot read"),
+    ("1.02;3.0;0;0.01;!", "1.02;3.0!", "cannot read"),
+    ("Conusweerstand, 2", "Conusweerstand, 9", "quantity number"),
+    ("2, MPa", "2, tsf", "Unknown unit"),
+])
+def test_gef_problems_are_reported(tmp_path, old, new, message):
+    path = tmp_path / "s.gef"
+    path.write_text(GEF.replace(old, new))
+    with pytest.raises(ValueError, match=message):
+        ge.CPT.from_gef(path)
+
+
+AGS = """"GROUP","SCPT"
+"HEADING","LOCA_ID","SCPG_TESN","SCPT_DPTH","SCPT_RES","SCPT_FRES","SCPT_PWP2"
+"UNIT","","","m","MPa","MPa","kPa"
+"TYPE","ID","X","2DP","2DP","3DP","1DP"
+"DATA","CPT1","01","1.00","2.50","0.020","15"
+"DATA","CPT1","01","1.02","3.00","","16"
+"DATA","CPT2","01","1.00","9.00","0.090","17"
+"""
+
+
+def test_ags_sounding_with_units(tmp_path):
+    path = tmp_path / "s.ags"
+    path.write_text(AGS, encoding="utf-8-sig")
+    c = ge.CPT.from_ags(path, loca_id="CPT1")
+    np.testing.assert_allclose(c.qc, [2500, 3000])
+    np.testing.assert_allclose(c.fs, [20, np.nan])
+    np.testing.assert_allclose(c.u2, [15, 16])
+    with pytest.raises(ValueError, match="2 soundings"):
+        ge.CPT.from_ags(path)
+
+
+# --- Classification and grading -----------------------------------------------
+
+@pytest.mark.parametrize("kwargs, group, GI", [
+    # Limits of AASHTO M145: No. 10 / No. 40 / No. 200 passing
+    (dict(LL=0, PL=0, gravel=50, sand=35, fines=15, passing_40=30), "A-1-a", 0),
+    (dict(LL=0, PL=0, gravel=45, sand=40, fines=15, passing_40=30), "A-1-b", 0),
+    (dict(LL=20, PL=15, gravel=30, sand=45, fines=25, passing_40=50), "A-1-b", 0),
+    (dict(LL=0, PL=0, gravel=5, sand=85, fines=10, passing_40=51), "A-3", 0),
+    (dict(LL=0, PL=0, gravel=5, sand=80, fines=15, passing_40=60), "A-2-4", 0),
+    # Group index worked by hand
+    (dict(LL=25, PL=24, fines=60), "A-4", 0),       # 3.125 - 4.05 < 0
+    (dict(LL=30, PL=25, fines=80), "A-4", 4),       # 6.75 - 3.25 = 3.5
+    (dict(LL=50, PL=20, fines=30), "A-2-7", 3),     # second part only
+    (dict(LL=45, PL=35, fines=30), "A-2-5", 0),
+])
+def test_aashto_groups(kwargs, group, GI):
+    res = ge.classify_aashto(**kwargs)
+    assert (res["group"], res["group_index"]) == (group, GI)
+
+
+def test_aashto_asks_for_the_no_40_sieve():
+    with pytest.raises(ValueError, match="passing_40"):
+        ge.classify_aashto(LL=0, PL=0, gravel=5, sand=90, fines=5)
+    # At most 25 % passes No. 10, so it can only be A-1-a
+    assert ge.classify_aashto(LL=0, PL=0, gravel=75, sand=20,
+                              fines=5)["group"] == "A-1-a"
+
+
+def test_combined_curve_refers_to_the_whole_sample():
+    sieve = {"opening": [4.75, 0.425, 0.075], "percent_finer": [90, 40, 10]}
+    hydro = ge.hydro_ana([30, 20, 10], [1, 10, 100], 20, Ws=50)
+    both = ge.process_combined_data(sieve, hydro)
+    # 60, 40, 20 % of the 10 % that passed the No. 200 sieve
+    np.testing.assert_allclose(both["percent_finer"], [90, 40, 10, 6, 4, 2])
+    assert np.all(np.diff(both["diameter"]) < 0)
+    with pytest.raises(ValueError, match="split"):
+        ge.process_combined_data(sieve, hydro, split=2.0)
+
+
+def test_hydrometer_temperature_correction():
+    # 47 - 6 + 1.3 = 42.3 at 25 C; whole-number readings with 22.5 C
+    assert ge.hydro_ana([47], [2], 25, Cz=6)["Rc"][0] == pytest.approx(42.3)
+    assert ge.hydro_ana([30], [2], 22.5)["Rc"][0] == pytest.approx(30.55)
+    with pytest.raises(ValueError, match="15 and 30"):
+        ge.hydro_ana([30], [2], 35)
+
+
+# --- CBR and compression index ------------------------------------------------
+
+@pytest.mark.parametrize("cbr", [ge.cbr_test, ge.field_cbr_test])
+def test_cbr_zero_correction(cbr):
+    # A good curve pushed 0.7 mm to the right by a loose start
+    pen = np.array([0, 1, 2, 3, 4, 5, 6, 7])
+    load = np.array([0, 2, 4, 5.5, 6.8, 7.9, 8.8, 9.5])
+    clean = cbr(pen, load)
+    moved = cbr(np.append(0, pen + 0.7)[[0, 2, 3, 4, 5, 6, 7, 8]], load)
+    assert clean["zero_offset"] == 0
+    assert moved["zero_offset"] == pytest.approx(0.7)
+    assert moved["CBR"] == pytest.approx(clean["CBR"])
+
+
+def test_cbr_standard_load_and_area():
+    # 1000 psi on 3 square inches, and 1500 psi: exactly 3000 and 4500 lbf
+    lbf = 4.4482216e-3
+    res = ge.cbr_test([0, 2.54, 5.08], [0, 3000 * lbf, 4500 * lbf])
+    assert res["CBR_2_54"] == pytest.approx(100, rel=1e-3)
+    assert res["CBR_5_08"] == pytest.approx(100, rel=1e-3)
+    half = ge.field_cbr_test([0, 2.54, 5.08], [0, 5, 8], area=1935.5 / 2)
+    full = ge.field_cbr_test([0, 2.54, 5.08], [0, 10, 16])
+    assert half["CBR"] == pytest.approx(full["CBR"])
+
+
+def test_cbr_does_not_extrapolate():
+    assert np.isnan(ge.cbr_test([0, 1, 2.54, 3], [0, 2, 5, 6])["CBR_5_08"])
+    with pytest.raises(ValueError, match="end at"):
+        ge.cbr_test([0, 1, 2], [0, 2, 4])
+
+
+def test_rendon_herrero():
+    # Gs = 1 + e0 leaves 0.141 Gs^1.2; then the 2.38 power on its own
+    assert ge.compression_index("rendon", e0=1.7, Gs=2.7) == pytest.approx(
+        0.4643, abs=2e-4)
+    ratio = (ge.compression_index("rendon", e0=1.0, Gs=2.7)
+             / ge.compression_index("rendon", e0=0.0, Gs=2.7))
+    assert ratio == pytest.approx(2 ** 2.38)
+    with pytest.raises(ValueError, match="koppula"):
+        ge.compression_index("rendon", wn=45)

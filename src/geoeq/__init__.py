@@ -162,6 +162,7 @@ from geoeq.site.pile_load import (
     enr,
     pile_impedance,
     beta_integrity,
+    pile_length_ratio,
 )
 
 # Site — Field permeability
@@ -342,6 +343,7 @@ __all__ = [
     "enr",
     "pile_impedance",
     "beta_integrity",
+    "pile_length_ratio",
     # Site — Field permeability
     "slug_test",
     "pumping_test_confined",

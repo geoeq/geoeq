@@ -107,6 +107,7 @@ def spt_n160(
     sigma_v: Union[float, np.ndarray],
     method: str = "liao_whitman",
     pa: float = 100.0,
+    cn_max: float = 1.7,
 ) -> Union[float, np.ndarray]:
     r"""
     Compute the overburden-corrected SPT blow count (N₁)₆₀.
@@ -132,11 +133,14 @@ def spt_n160(
           (Peck et al., 1974).
     pa : float, default 100.0
         Atmospheric pressure (kPa).
+    cn_max : float, default 1.7
+        Upper limit of CN near the surface. 1.7 is the limit for liquefaction
+        work (Youd et al., 2001; Idriss & Boulanger, 2010).
 
     Returns
     -------
     float or ndarray
-        Overburden-corrected blow count (N₁)₆₀. Capped so CN ≤ 2.0.
+        Overburden-corrected blow count (N₁)₆₀.
 
     References
     ----------
@@ -168,7 +172,7 @@ def spt_n160(
             f"Unknown method '{method}'. Choose from: liao_whitman, skempton, peck."
         )
 
-    CN = np.minimum(CN, 2.0)
+    CN = np.minimum(CN, cn_max)
     result = CN * n60
     return _scalar_or_array(result, N60, sigma_v)
 
@@ -245,16 +249,21 @@ def spt_friction_angle(
     N : float or array_like
         Blow count. Interpretation depends on *method*:
         - ``'hatanaka'``: N should be (N₁)₆₀.
-        - ``'kulhawy'``: N should be (N₁)₆₀; σ'_v is ignored.
+        - ``'kulhawy'``: N should be N₆₀, *not* corrected for overburden;
+          the formula does that with σ'_v.
         - ``'peck'``: N should be field N (uncorrected).
     sigma_v : float or array_like, optional
-        Effective overburden stress (kPa). Not used by all methods.
+        Effective overburden stress (kPa). Required for ``'kulhawy'``; not
+        used by the other two.
     method : str, default ``'hatanaka'``
-        - ``'hatanaka'`` : :math:`\phi' = \sqrt{20\,(N_1)_{60}} + 20`
-          (Hatanaka & Uchida, 1996).
-        - ``'kulhawy'`` : :math:`\phi' = \tan^{-1}\!\bigl[\frac{(N_1)_{60}}{12.2+20.3\,(\sigma'_v/p_a)}\bigr]^{0.34}`
-          (Kulhawy & Mayne, 1990).
-        - ``'peck'`` : Peck, Hanson & Thornburn (1974) empirical table.
+        - ``'hatanaka'`` : :math:`\phi' = \sqrt{15.4\,(N_1)_{60}} + 20`
+          (Hatanaka & Uchida, 1996). They wrote 20 N₁ for Japanese hammers
+          of about 78 % energy, which is 15.4 (N₁)₆₀ at 60 %. Their sands
+          had N₁ of 3.5 to 30.
+        - ``'kulhawy'`` : :math:`\phi' = \tan^{-1}\!\bigl[\frac{N_{60}}{12.2+20.3\,(\sigma'_v/p_a)}\bigr]^{0.34}`
+          (Kulhawy & Mayne, 1990). Not for depths under 1 to 2 m.
+        - ``'peck'`` : :math:`\phi' = 27.1 + 0.3 N - 0.00054 N^2`, which
+          follows the table of Peck, Hanson & Thornburn (1974).
     pa : float, default 100.0
 
     Returns
@@ -270,29 +279,35 @@ def spt_friction_angle(
     --------
     >>> from geoeq.site.spt import spt_friction_angle
     >>> round(spt_friction_angle(20, method='hatanaka'), 1)
-    40.0
+    37.5
     """
     N_arr = np.asarray(N, dtype=float)
     check_non_negative(N_arr, "N")
     method = method.lower()
 
     if method == "hatanaka":
-        phi = np.sqrt(20.0 * N_arr) + 20.0
+        phi = np.sqrt(15.4 * N_arr) + 20.0
     elif method == "kulhawy":
         if sigma_v is None:
-            sigma_v = pa
+            raise ValueError("sigma_v is required for the 'kulhawy' method.")
         sv = np.asarray(sigma_v, dtype=float)
+        check_positive(sv, "sigma_v")
         phi = np.degrees(np.arctan((N_arr / (12.2 + 20.3 * (sv / pa))) ** 0.34))
     elif method == "peck":
-        # Peck, Hanson & Thornburn (1974) empirical approximation
-        phi = 26.0 + 0.3 * N_arr - 0.00054 * N_arr ** 2
-        phi = np.clip(phi, 26.0, 45.0)
+        # Curve through the Peck, Hanson & Thornburn (1974) table
+        phi = 27.1 + 0.3 * N_arr - 0.00054 * N_arr ** 2
+        phi = np.minimum(phi, 45.0)
     else:
         raise ValueError(
             f"Unknown method '{method}'. Choose: hatanaka, kulhawy, peck."
         )
 
-    return _scalar_or_array(phi, N)
+    return _scalar_or_array(phi, N, sigma_v if sigma_v is not None else 0.0)
+
+
+# Average line of Stroud & Butler (1975), Fig. 3: f1 (kPa) against PI (%).
+_STROUD_PI = np.array([13.5, 15, 17.5, 20, 22.5, 25, 30, 40, 50, 65])
+_STROUD_F1 = np.array([6.9, 6.4, 5.75, 5.3, 5.0, 4.8, 4.6, 4.5, 4.4, 4.4])
 
 
 def spt_su(
@@ -309,11 +324,13 @@ def spt_su(
         Energy-corrected blow count N₆₀.
     method : str, default ``'stroud'``
         - ``'stroud'`` : :math:`S_u = f_1 \times N_{60}` (Stroud, 1974).
-          f₁ depends on PI: PI < 20 → f₁ = 4.5; 20–30 → 5.0; 30–40 → 5.5;
-          > 40 → 6.0.
+          f₁ falls with plasticity: 6.4 kPa at PI = 15, 5.3 at 20, 4.8 at
+          25, 4.6 at 30 and 4.4 from 50, read from the average line of
+          Stroud & Butler (1975). The data scatter by about ±1 kPa.
         - ``'hara'`` : :math:`S_u = 29 \times N_{60}^{0.72}` (Hara et al., 1974).
     PI : float, optional
-        Plasticity index (%). Required for ``'stroud'``.
+        Plasticity index (%). Required for ``'stroud'``, 12 or more (there
+        are no data below).
 
     Returns
     -------
@@ -322,13 +339,15 @@ def spt_su(
 
     References
     ----------
-    Stroud (1974); Hara et al. (1974).
+    Stroud (1974); Stroud & Butler (1975); Hara et al. (1974).
 
     Examples
     --------
     >>> from geoeq.site.spt import spt_su
+    >>> spt_su(20, method='stroud', PI=50)
+    88.0
     >>> round(spt_su(10, method='hara'), 1)
-    152.4
+    152.2
     """
     n60 = np.asarray(N60, dtype=float)
     check_non_negative(n60, "N60")
@@ -336,16 +355,10 @@ def spt_su(
 
     if method == "stroud":
         if PI is None:
-            f1 = 5.0
-        elif PI < 20:
-            f1 = 4.5
-        elif PI < 30:
-            f1 = 5.0
-        elif PI < 40:
-            f1 = 5.5
-        else:
-            f1 = 6.0
-        Su = f1 * n60
+            raise ValueError("PI is required for the 'stroud' method.")
+        if PI < 12:
+            raise ValueError("Stroud's data start at PI = 12 %.")
+        Su = np.interp(PI, _STROUD_PI, _STROUD_F1) * n60
     elif method == "hara":
         Su = 29.0 * n60 ** 0.72
     else:

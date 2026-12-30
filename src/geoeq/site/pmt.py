@@ -35,13 +35,16 @@ from geoeq.core.validation import check_positive, check_non_negative
 def pmt_parameters(
     pressure: Union[list, np.ndarray],
     volume: Union[list, np.ndarray],
+    V0: float = 535.0,
+    elastic_range: Optional[tuple] = None,
 ) -> Dict[str, float]:
     r"""
     Extract pressuremeter modulus Em and limit pressure pL from the
     pressure–volume curve.
 
-    The pseudo-elastic phase is identified as the steepest linear
-    portion of the p–ΔV curve.  The pressuremeter modulus is:
+    The pseudo-elastic phase is the stiffest part of the curve, where each
+    pressure step injects the least volume: after the probe has reached the
+    borehole wall and before the soil creeps.  The pressuremeter modulus is:
 
     .. math::
 
@@ -52,32 +55,45 @@ def pmt_parameters(
     the slope of the linear portion, and ν = 0.33.
 
     The limit pressure :math:`p_L` is the pressure at which the
-    cavity volume has doubled from its initial value.
+    cavity has doubled its initial volume :math:`V_0 + v_1`, with
+    :math:`v_1` the volume at the start of the elastic phase.  The reading
+    is then :math:`V_0 + 2 v_1`, usually about 700 cm³.  If the test stops
+    earlier, the last readings beyond the creep pressure are extended as a
+    straight line of p against 1/v (Ménard's method).
 
     Parameters
     ----------
     pressure : array_like
-        Applied pressures (kPa), monotonically increasing.
+        Applied pressures (kPa), increasing, corrected for the membrane
+        and the water head. Leave out unload–reload loops.
     volume : array_like
         Corresponding injected volumes (cm³).
+    V0 : float, default 535
+        Volume of the measuring cell at rest (cm³): 535 for EX, AX and BX
+        probes, 790 for NX.
+    elastic_range : tuple of float, optional
+        Your own ``(p0, pf)`` in kPa. Default: found from the readings.
 
     Returns
     -------
     dict
         ``'Em'`` : float — Pressuremeter modulus (kPa).
-        ``'pL'`` : float — Limit pressure (kPa).
+        ``'pL'`` : float — Limit pressure (kPa); nan if the volume was not
+        reached and fewer than two readings lie beyond ``pf``.
+        ``'pL_extrapolated'`` : bool — True if ``pL`` was not reached.
         ``'p0'`` : float — Initial pressure (kPa) at start of elastic phase.
         ``'pf'`` : float — Creep pressure (kPa) at end of elastic phase.
 
     Notes
     -----
-    * The probe volume V₀ is typically 535 cm³ for the Ménard G-probe.
-    * This function uses an automated algorithm to detect the linear
-      phase; for critical projects, manual selection is recommended.
+    * The elastic phase starts from the two neighbouring steps with the
+      least volume per pressure, and grows while the next step takes at most
+      1.5 times as much.  Check it on the curve, or give ``elastic_range``.
 
     References
     ----------
-    Ménard (1956); Briaud (1992), Ch. 4.
+    Ménard, L. (1975). Interpretation and application of pressuremeter test
+    results. *Sols Soils*, 26.
 
     Examples
     --------
@@ -85,8 +101,8 @@ def pmt_parameters(
     >>> p = [0, 50, 100, 200, 300, 400, 500, 600, 700, 800]
     >>> v = [0, 20, 40, 60, 80, 110, 160, 240, 370, 600]
     >>> res = pmt_parameters(p, v)
-    >>> res['Em'] > 0
-    True
+    >>> res['p0'], res['pf'], round(res['Em'])
+    (100.0, 400.0, 7055)
     """
     p = np.asarray(pressure, dtype=float)
     v = np.asarray(volume, dtype=float)
@@ -95,60 +111,61 @@ def pmt_parameters(
     if len(p) < 4:
         raise ValueError("Need at least 4 data points.")
 
-    idx = np.argsort(p)
-    p = p[idx]
-    v = v[idx]
+    check_positive(V0, "V0")
+    if np.any(np.diff(p) <= 0) or np.any(np.diff(v) < 0):
+        raise ValueError(
+            "pressure must increase and volume must not fall from one "
+            "reading to the next. Leave out unload-reload loops.")
 
-    V0 = 535.0  # Ménard G-probe standard volume (cm³)
-    nu = 0.33
-
-    n = len(p)
-    best_r2 = -1.0
-    best_i0 = 0
-    best_i1 = n - 1
-
-    for i0 in range(n - 2):
-        for i1 in range(i0 + 2, min(i0 + n, n)):
-            seg_p = p[i0:i1 + 1]
-            seg_v = v[i0:i1 + 1]
-            if len(seg_p) < 3:
-                continue
-            coeffs = np.polyfit(seg_v, seg_p, 1)
-            pred = np.polyval(coeffs, seg_v)
-            ss_res = np.sum((seg_p - pred) ** 2)
-            ss_tot = np.sum((seg_p - np.mean(seg_p)) ** 2)
-            if ss_tot == 0:
-                continue
-            r2 = 1.0 - ss_res / ss_tot
-            span = i1 - i0
-            if r2 > 0.95 and span > best_i1 - best_i0:
-                best_r2 = r2
-                best_i0 = i0
-                best_i1 = i1
-
-    seg_v = v[best_i0:best_i1 + 1]
-    seg_p = p[best_i0:best_i1 + 1]
-    dp_dv = np.polyfit(seg_v, seg_p, 1)[0]
-
-    Vm = (seg_v[0] + seg_v[-1]) / 2.0
-    Em = 2.0 * (1.0 + nu) * (V0 + Vm) * dp_dv
-
-    p0 = float(p[best_i0])
-    pf = float(p[best_i1])
-
-    # Limit pressure: pressure at which volume doubles from V0
-    V_limit = V0
-    if v[-1] >= V_limit:
-        pL = float(np.interp(V_limit, v, p))
+    if elastic_range is None:
+        i0, i1 = _elastic_phase(p, v)
     else:
-        pL = float(p[-1])
+        lo, hi = elastic_range
+        inside = np.flatnonzero((p >= lo) & (p <= hi))
+        if len(inside) < 2:
+            raise ValueError("elastic_range holds fewer than two readings.")
+        i0, i1 = inside[0], inside[-1]
+    if v[i1] <= v[i0]:
+        raise ValueError("The volume does not grow in the elastic phase.")
+
+    nu = 0.33
+    dv_dp = np.polyfit(p[i0:i1 + 1], v[i0:i1 + 1], 1)[0]
+    Vm = (v[i0] + v[i1]) / 2.0
+    Em = 2.0 * (1.0 + nu) * (V0 + Vm) / dv_dp
+
+    V_limit = V0 + 2.0 * v[i0]
+    extrapolated = bool(v[-1] < V_limit)
+    if not extrapolated:
+        pL = float(np.interp(V_limit, v, p))
+    elif len(p) - 1 - i1 >= 2:
+        last = slice(max(i1 + 1, len(p) - 3), None)
+        slope = np.polyfit(1.0 / v[last], p[last], 1)[0]
+        pL = float(p[-1] + slope * (1.0 / V_limit - 1.0 / v[-1]))
+    else:
+        pL = float("nan")
 
     return {
         "Em": float(Em),
         "pL": pL,
-        "p0": p0,
-        "pf": pf,
+        "p0": float(p[i0]),
+        "pf": float(p[i1]),
+        "pL_extrapolated": extrapolated,
     }
+
+
+def _elastic_phase(p: np.ndarray, v: np.ndarray):
+    """First and last reading of the stiffest run of steps."""
+    dp, dv = np.diff(p), np.diff(v)
+    pair = (dv[:-1] + dv[1:]) / (dp[:-1] + dp[1:])
+    first = int(np.argmin(pair))
+    last = first + 1
+    limit = 1.5 * pair[first]
+    flex = dv / dp
+    while first > 0 and flex[first - 1] <= limit:
+        first -= 1
+    while last < len(flex) - 1 and flex[last + 1] <= limit:
+        last += 1
+    return first, last + 1
 
 
 def pmt_modulus(
@@ -169,14 +186,16 @@ def pmt_modulus(
     alpha : float, default 0.5
         Rheological coefficient (Ménard, 1975).
 
-        ============= =============
-        Soil type     α
-        ============= =============
-        Sand          0.33 -- 0.50
-        Silt          0.50
-        Clay          0.50 -- 0.67
-        Rock          0.33
-        ============= =============
+        ================ ===== ===== ===== ================
+        State            Clay  Silt  Sand  Sand and gravel
+        ================ ===== ===== ===== ================
+        Overconsolidated 1     2/3   1/2   1/3
+        Normally cons.   2/3   1/2   1/3   1/4
+        Weathered        1/2   1/2   1/3   1/4
+        ================ ===== ===== ===== ================
+
+        Peat 1. Rock 1/3 (very fractured), 1/2 (normal), 2/3 (slightly
+        fractured or very weathered).
 
     Returns
     -------
@@ -185,7 +204,7 @@ def pmt_modulus(
 
     References
     ----------
-    Ménard (1975); Briaud (1992), Table 4.2.
+    Ménard (1975), *Sols Soils*, 26.
 
     Examples
     --------
@@ -202,25 +221,19 @@ def pmt_su(
     pL: float,
     p0: float,
     sigma_h0: float = 0.0,
+    method: str = "baguelin",
 ) -> float:
     r"""
     Undrained shear strength from pressuremeter limit pressure.
 
-    .. math::
+    With the net limit pressure :math:`p_L^* = p_L - \sigma_{h0}` (kPa):
 
-        S_u = \frac{p_L - p_0}{N_p}
-
-    where :math:`N_p \approx 5.5` for the Ménard pressuremeter
-    (Baguelin et al., 1978), and :math:`p_0` can be approximated
-    as the in-situ total horizontal stress.
-
-    Alternatively, using the net limit pressure:
-
-    .. math::
-
-        p_L^* = p_L - \sigma_{h0}
-        \qquad
-        S_u = \frac{p_L^*}{N_p}
+    - ``'baguelin'`` : :math:`S_u = 0.67\,p_L^{*\,0.75}`, the FHWA fit to
+      the data of Baguelin et al. (1978).  :math:`p_L^*/S_u` grows from
+      about 5.5 in soft clay to 10 in stiff clay.
+    - ``'menard'`` : :math:`S_u = p_L^* / 5.5` (Ménard, 1970).  Too high in
+      stiff clay: 1.3 times the other at :math:`p_L^*` = 500 kPa, 1.7 times
+      at 1500 kPa.
 
     Parameters
     ----------
@@ -229,8 +242,10 @@ def pmt_su(
     p0 : float
         Initial pressure / in-situ horizontal stress (kPa).
     sigma_h0 : float, default 0.0
-        In-situ total horizontal stress (kPa).  If provided and
-        non-zero, the net limit pressure method is used.
+        In-situ total horizontal stress (kPa).  If given, it is used in
+        place of ``p0``.
+    method : str, default ``'baguelin'``
+        ``'baguelin'`` or ``'menard'``.
 
     Returns
     -------
@@ -239,24 +254,46 @@ def pmt_su(
 
     References
     ----------
-    Baguelin et al. (1978); Briaud (1992), Eq. 4.12.
+    Briaud, J.-L. (1989). The Pressuremeter Test for Highway Applications.
+    FHWA, Section 6.1; Baguelin et al. (1978).
 
     Examples
     --------
     >>> from geoeq.site.pmt import pmt_su
     >>> round(pmt_su(pL=600, p0=100), 1)
+    70.8
+    >>> round(pmt_su(pL=600, p0=100, method='menard'), 1)
     90.9
     """
     check_positive(pL, "pL")
     check_non_negative(p0, "p0")
+    check_non_negative(sigma_h0, "sigma_h0")
 
-    Np = 5.5
-    if sigma_h0 > 0:
-        Su = (pL - sigma_h0) / Np
-    else:
-        Su = (pL - p0) / Np
+    net = max(pL - (sigma_h0 if sigma_h0 > 0 else p0), 0.0)
+    method = method.lower()
+    if method == "baguelin":
+        return float(0.67 * net ** 0.75)
+    if method == "menard":
+        return float(net / 5.5)
+    raise ValueError("method must be 'baguelin' or 'menard'.")
 
-    return float(max(Su, 0.0))
+
+# Fascicule 62-V (1993), Table 1: kp = a [1 + b (0.6 + 0.4 B/L) De/B].
+_KP = {
+    "clay": {"A": (0.8, 0.25), "B": (0.8, 0.35), "C": (0.8, 0.50)},
+    "silt": {"A": (0.8, 0.25), "B": (0.8, 0.35)},
+    "sand": {"A": (1.0, 0.35), "B": (1.0, 0.50), "C": (1.0, 0.80)},
+    "chalk": {"A": (0.8, 0.25), "B": (1.3, 0.27), "C": (1.3, 0.27)},
+    "marl": {"A": (1.0, 0.27), "B": (1.0, 0.27)},
+    "rock": {"A": (1.0, 0.27), "B": (1.0, 0.27)},
+}
+_KP["gravel"] = _KP["sand"]
+# Table 2: limit pressure (kPa) where categories B and C start.
+_KP_START = {
+    "clay": (1200, 2500), "silt": (1200,), "sand": (1000, 2500),
+    "gravel": (1000, 2500), "chalk": (1000, 3000), "marl": (4500,),
+    "rock": (4500,),
+}
 
 
 def pmt_bearing(
@@ -264,34 +301,58 @@ def pmt_bearing(
     p0: float,
     sigma_v: float,
     shape: str = "strip",
+    soil: Optional[str] = None,
+    De: float = 0.0,
+    B: Optional[float] = None,
+    L: Optional[float] = None,
+    category: Optional[str] = None,
 ) -> Dict[str, float]:
     r"""
     Ultimate bearing capacity from pressuremeter data (Ménard method).
 
     .. math::
 
-        q_u = \sigma_{v0} + k \,(p_L - p_0)
+        q_u = \sigma_{v0} + k_p \,(p_L - p_0)
+        \qquad
+        k_p = a\left[1 + b\left(0.6 + 0.4\frac{B}{L}\right)
+              \frac{D_e}{B}\right]
 
-    where k is a bearing factor depending on foundation shape and
-    embedment:
-
-    ============= ====
-    Shape         k
-    ============= ====
-    Strip         0.8
-    Square/Circle 1.2
-    ============= ====
+    ================= ========= ==== =====
+    Soil              Category  a    b
+    ================= ========= ==== =====
+    Clay, silt        A soft    0.8  0.25
+    Clay, silt        B stiff   0.8  0.35
+    Clay              C hard    0.8  0.50
+    Sand, gravel      A loose   1.0  0.35
+    Sand, gravel      B medium  1.0  0.50
+    Sand, gravel      C dense   1.0  0.80
+    Chalk             A soft    0.8  0.25
+    Chalk             B, C      1.3  0.27
+    Marl, weak rock   A, B      1.0  0.27
+    ================= ========= ==== =====
 
     Parameters
     ----------
     pL : float
-        Limit pressure (kPa).
+        (Equivalent) limit pressure (kPa).
     p0 : float
-        Initial pressure (kPa).
+        Horizontal total stress at rest (kPa).
     sigma_v : float
         Overburden stress at foundation level (kPa).
     shape : str, default ``'strip'``
-        ``'strip'`` or ``'square'``/``'circle'``.
+        ``'strip'``, ``'square'``, ``'circle'`` or ``'rectangle'`` (needs
+        ``B`` and ``L``).
+    soil : str
+        ``'clay'``, ``'silt'``, ``'sand'``, ``'gravel'``, ``'chalk'``,
+        ``'marl'`` or ``'rock'`` (weathered). Required.
+    De : float, default 0
+        Equivalent embedment depth (m). Zero is a footing on the surface,
+        with the lowest kp.
+    B, L : float, optional
+        Width and length (m). ``B`` is needed when ``De`` > 0.
+    category : str, optional
+        ``'A'``, ``'B'`` or ``'C'``. Default: from ``pL``. Between two of the
+        code's ranges the lower category is taken.
 
     Returns
     -------
@@ -299,37 +360,73 @@ def pmt_bearing(
         ``'qu'`` : float — Ultimate bearing capacity (kPa).
         ``'net_limit_pressure'`` : float — pL* = pL - p0 (kPa).
         ``'k'`` : float — Bearing factor used.
+        ``'category'`` : str — Soil category used.
 
     References
     ----------
-    Ménard (1963); Briaud (1992), Section 5.3.
+    MELT (1993). Fascicule 62, Titre V; tables as given by Frank, R. (2009),
+    "Design of foundations in France with the use of Ménard pressuremeter
+    tests", Barcelona.
 
     Examples
     --------
     >>> from geoeq.site.pmt import pmt_bearing
-    >>> res = pmt_bearing(pL=800, p0=100, sigma_v=50, shape='square')
-    >>> res['qu']
-    890.0
+    >>> res = pmt_bearing(pL=800, p0=100, sigma_v=50, shape='square',
+    ...                   soil='clay', De=1.0, B=2.0)
+    >>> round(res['k'], 3), round(res['qu'], 1)
+    (0.9, 680.0)
     """
     check_positive(pL, "pL")
     check_non_negative(p0, "p0")
     check_non_negative(sigma_v, "sigma_v")
+    check_non_negative(De, "De")
+    if pL <= p0:
+        raise ValueError("pL must be above p0.")
 
     shape_l = shape.lower()
     if shape_l in ("strip", "continuous"):
-        k = 0.8
-    elif shape_l in ("square", "circle", "circular", "rectangular"):
-        k = 1.2
+        ratio = 0.0
+    elif shape_l in ("square", "circle", "circular"):
+        ratio = 1.0
+    elif shape_l in ("rectangle", "rectangular"):
+        if B is None or L is None:
+            raise ValueError("A rectangle needs B and L.")
+        check_positive(B, "B")
+        check_positive(L, "L")
+        B, L = min(B, L), max(B, L)
+        ratio = B / L
     else:
-        raise ValueError(f"Unknown shape '{shape}'. Choose: strip, square, circle.")
+        raise ValueError(
+            f"Unknown shape '{shape}'. "
+            "Choose: strip, square, circle, rectangle.")
+
+    soil_l = str(soil).lower()
+    if soil_l not in _KP:
+        raise ValueError("soil is required. Choose: " + ", ".join(_KP) + ".")
+    if category is None:
+        category = "ABC"[sum(pL >= s for s in _KP_START[soil_l])]
+    category = category.upper()
+    if category not in _KP[soil_l]:
+        raise ValueError(f"No category '{category}' for {soil_l}.")
+    a, b = _KP[soil_l][category]
+
+    depth = 0.0
+    if De > 0:
+        if B is None:
+            raise ValueError("B is needed when De > 0.")
+        check_positive(B, "B")
+        depth = De / B
+        if depth > 1.5:
+            raise ValueError(
+                "The factor is for shallow foundations, De/B up to 1.5.")
+    k = a * (1 + b * (0.6 + 0.4 * ratio) * depth)
 
     pL_star = pL - p0
-    qu = sigma_v + k * pL_star
-
     return {
-        "qu": float(qu),
+        "qu": float(sigma_v + k * pL_star),
         "net_limit_pressure": float(pL_star),
         "k": float(k),
+        "category": category,
     }
 
 
@@ -340,6 +437,7 @@ def pmt_settlement(
     alpha: float = 0.5,
     shape: str = "circle",
     B0: float = 0.6,
+    De: float = 0.0,
 ) -> float:
     r"""
     Settlement from Ménard pressuremeter method.
@@ -363,6 +461,9 @@ def pmt_settlement(
 
     ``strip`` is the tabulated value for L/B = 20.
 
+    The formula is for an embedment of at least B. Ménard adds 10 % at B/2
+    and 20 % at the surface; in between it is interpolated.
+
     Parameters
     ----------
     q : float
@@ -372,11 +473,13 @@ def pmt_settlement(
     Em : float
         Pressuremeter modulus (kPa).
     alpha : float, default 0.5
-        Rheological coefficient.
+        Rheological coefficient; table in :func:`pmt_modulus`.
     shape : str, default ``'circle'``
         ``'circle'``, ``'square'`` or ``'strip'``.
     B0 : float, default 0.6
         Reference width (m) = 0.60 m = 60 cm.
+    De : float, default 0
+        (Equivalent) embedment depth (m). Zero is a footing on the surface.
 
     Returns
     -------
@@ -385,18 +488,21 @@ def pmt_settlement(
 
     References
     ----------
-    Ménard (1963); Briaud (1992), Section 6.2.
+    Ménard (1975), *Sols Soils*, 26, Section 4.2.
 
     Examples
     --------
     >>> from geoeq.site.pmt import pmt_settlement
-    >>> round(pmt_settlement(q=150, B=2.0, Em=15000) * 1000, 1)
+    >>> round(pmt_settlement(q=150, B=2.0, Em=15000, De=2.0) * 1000, 1)
     3.5
+    >>> round(pmt_settlement(q=150, B=2.0, Em=15000) * 1000, 1)
+    4.3
     """
     check_positive(q, "q")
     check_positive(B, "B")
     check_positive(Em, "Em")
     check_positive(alpha, "alpha")
+    check_non_negative(De, "De")
 
     shape_l = shape.lower()
     factors = {"circle": (1.0, 1.0), "square": (1.12, 1.10),
@@ -411,7 +517,10 @@ def pmt_settlement(
     # Spherical component
     s_s = (q * alpha * lam_c * B) / (9.0 * Em)
 
-    return float(s_d + s_s)
+    # Less than one width of embedment
+    shallow = 1.2 - 0.2 * min(De / B, 1.0)
+
+    return float(shallow * (s_d + s_s))
 
 
 def pmt_ko(

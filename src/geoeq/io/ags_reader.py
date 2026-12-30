@@ -44,6 +44,7 @@ def read_ags(path, encoding: str = "utf-8") -> Dict[str, dict]:
     """
     path = Path(path)
     text = path.read_text(encoding=encoding, errors="replace")
+    text = text.lstrip("\ufeff")  # byte-order mark, would hide group one
 
     groups: Dict[str, dict] = {}
     current_group = None

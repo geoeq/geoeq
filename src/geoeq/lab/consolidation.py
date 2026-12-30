@@ -260,18 +260,19 @@ def compression_index(
 
         - ``'terzaghi'`` : :math:`C_c = 0.009 \,(LL - 10)` — Terzaghi & Peck (1967).
         - ``'skempton'`` : :math:`C_c = 0.007 \,(LL - 7)` — remolded clays.
-        - ``'rendon'`` : :math:`C_c = 0.01 \, w_n` — Rendon-Herrero (1983).
+        - ``'rendon'`` : :math:`C_c = 0.141\,G_s^{1.2}\,[(1+e_0)/G_s]^{2.38}` — Rendon-Herrero (1983).
+        - ``'koppula'`` : :math:`C_c = 0.01 \, w_n` — Koppula (1981).
         - ``'nishida'`` : :math:`C_c = 1.15 \,(e_0 - 0.35)` — all clays.
         - ``'nagaraj'`` : :math:`C_c = 0.2343 \,(LL/100) \, G_s` — Nagaraj & Murthy (1986).
         - ``'hough'`` : :math:`C_c = 0.29 \,(e_0 - 0.27)` — inorganic silty clays.
     LL : float, optional
         Liquid limit (%). Required for ``terzaghi``, ``skempton``, ``nagaraj``.
     e0 : float, optional
-        Initial void ratio. Required for ``nishida``, ``hough``.
+        Initial void ratio. Required for ``nishida``, ``hough``, ``rendon``.
     wn : float, optional
-        Natural water content (%). Required for ``rendon``.
+        Natural water content (%). Required for ``koppula``.
     Gs : float, optional
-        Specific gravity. Required for ``nagaraj``.
+        Specific gravity. Required for ``nagaraj``, ``rendon``.
 
     Returns
     -------
@@ -299,8 +300,14 @@ def compression_index(
             raise ValueError("LL is required for Skempton correlation.")
         return 0.007 * (LL - 7)
     elif method == "rendon":
+        if e0 is None or Gs is None:
+            raise ValueError(
+                "e0 and Gs are required for Rendon-Herrero correlation. "
+                "Cc = 0.01 wn is method='koppula'.")
+        return 0.141 * Gs ** 1.2 * ((1 + e0) / Gs) ** 2.38
+    elif method == "koppula":
         if wn is None:
-            raise ValueError("wn is required for Rendon-Herrero correlation.")
+            raise ValueError("wn is required for Koppula correlation.")
         return 0.01 * wn
     elif method == "nishida":
         if e0 is None:
@@ -317,7 +324,7 @@ def compression_index(
     else:
         raise ValueError(
             f"Unknown method '{method}'. Choose from: terzaghi, skempton, "
-            "rendon, nishida, nagaraj, hough."
+            "rendon, koppula, nishida, nagaraj, hough."
         )
 
 

@@ -43,11 +43,11 @@ class TestPmtModulus:
 class TestPmtSu:
     def test_basic(self):
         # Su = (600 - 100) / 5.5 = 90.9
-        assert pmt_su(pL=600, p0=100) == pytest.approx(90.9, rel=1e-2)
+        assert pmt_su(pL=600, p0=100, method="menard") == pytest.approx(90.9, rel=1e-2)
 
     def test_with_sigma_h0(self):
         # Su = (600 - 80) / 5.5
-        assert pmt_su(pL=600, p0=100, sigma_h0=80) == pytest.approx(94.5, rel=1e-2)
+        assert pmt_su(pL=600, p0=100, sigma_h0=80, method="menard") == pytest.approx(94.5, rel=1e-2)
 
     def test_non_negative(self):
         # If pL < p0, Su = 0
@@ -56,20 +56,21 @@ class TestPmtSu:
 
 class TestPmtBearing:
     def test_strip(self):
-        res = pmt_bearing(pL=800, p0=100, sigma_v=50, shape="strip")
+        res = pmt_bearing(pL=800, p0=100, sigma_v=50, shape="strip", soil="clay")
         # qu = 50 + 0.8*(800-100) = 50 + 560 = 610
         assert res["qu"] == pytest.approx(610.0, rel=1e-6)
         assert res["k"] == 0.8
 
     def test_square(self):
-        res = pmt_bearing(pL=800, p0=100, sigma_v=50, shape="square")
-        # qu = 50 + 1.2*(800-100) = 50 + 840 = 890
-        assert res["qu"] == pytest.approx(890.0, rel=1e-6)
-        assert res["k"] == 1.2
+        # Loose sand, De/B = 0.5: k = 1 + 0.35 * 0.5 = 1.175
+        res = pmt_bearing(pL=800, p0=100, sigma_v=50, shape="square",
+                          soil="sand", De=1.0, B=2.0)
+        assert res["qu"] == pytest.approx(50 + 1.175 * 700, rel=1e-6)
+        assert res["k"] == pytest.approx(1.175)
 
     def test_invalid_shape(self):
         with pytest.raises(ValueError):
-            pmt_bearing(800, 100, 50, shape="hexagon")
+            pmt_bearing(800, 100, 50, shape="hexagon", soil="clay")
 
 
 class TestPmtSettlement:

@@ -36,12 +36,13 @@ def K0(phi: float, OCR: float = 1.0, method: str = "jaky",
     phi : float
         Effective friction angle (degrees).
     OCR : float
-        Over-consolidation ratio (1 for NC soils).
+        Over-consolidation ratio (1 for NC soils). Above 1 it needs
+        ``method='mayne'``; the other two are for NC soils.
     method : str
         'jaky'  -> K0 = 1 - sin(phi) (NC; Jaky 1944).
         'mayne' -> K0 = (1 - sin phi) * OCR^sin(phi)  (Mayne & Kulhawy 1982).
         'alpan' -> K0 = 0.19 + 0.233 * log10(PI) (NC clays; Alpan 1967).
-                   Needs ``PI``; ``phi`` and ``OCR`` are not used.
+                   Needs ``PI``; ``phi`` is not used.
     PI : float, optional
         Plasticity index (%). Required for 'alpan'.
 
@@ -51,8 +52,14 @@ def K0(phi: float, OCR: float = 1.0, method: str = "jaky",
     """
     check_range(phi, "phi", 0, 50)
     check_positive(OCR, "OCR")
+    if OCR < 1:
+        raise ValueError("OCR must be 1 or more.")
     phi_rad = np.radians(phi)
     method = method.lower()
+    if OCR != 1 and method in ("jaky", "alpan"):
+        raise ValueError(
+            f"'{method}' is for normally consolidated soil. "
+            "Use method='mayne' for OCR > 1.")
     if method == "jaky":
         return float(1 - np.sin(phi_rad))
     if method == "mayne":

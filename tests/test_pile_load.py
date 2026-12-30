@@ -172,16 +172,18 @@ class TestHiley:
 
     def test_basic(self):
         res = hiley(hammer_weight=50, drop_height=1.5, efficiency=0.85,
-                    set_per_blow=0.010, elastic_compression=0.005)
+                    set_per_blow=0.010, elastic_compression=0.005,
+                    pile_weight=30, restitution=0.4)
         assert res["Qu_hiley"] > 0
         expected_energy = 50 * 1.5 * 0.85
         assert abs(res["energy_input"] - expected_energy) < 1e-6
-        expected_Qu = expected_energy / (0.010 + 0.005 / 2)
+        # 5100 kN times (50 + 0.16 * 30) / 80 = 0.685
+        expected_Qu = 5100 * 0.685
         assert abs(res["Qu_hiley"] - expected_Qu) < 1e-6
 
     def test_validation(self):
         with pytest.raises(ValueError):
-            hiley(50, 1.5, 1.5, 0.01, 0.005)  # efficiency > 1
+            hiley(50, 1.5, 1.5, 0.01, 0.005, 30, 0.4)  # efficiency > 1
 
 
 class TestDanish:
@@ -238,19 +240,14 @@ class TestPileImpedance:
 
 
 class TestBetaIntegrity:
-    """Beta integrity factor."""
+    """Beta integrity factor: ratings of Rausche & Goble (1979)."""
 
-    def test_intact(self):
-        res = beta_integrity(14.8, 15.0)
-        assert 0.95 <= res["beta"] <= 1.05
-        assert "Intact" in res["interpretation"]
+    def test_uniform(self):
+        res = beta_integrity(force_down=2000, force_up=0)
+        assert res["beta"] == pytest.approx(1.0)
+        assert res["interpretation"] == "Uniform"
 
-    def test_defect(self):
-        res = beta_integrity(12.0, 15.0)
-        assert res["beta"] < 0.95
-        assert "defect" in res["interpretation"].lower()
-
-    def test_bulging(self):
-        res = beta_integrity(16.0, 15.0)
-        assert res["beta"] > 1.05
-        assert "bulging" in res["interpretation"].lower() or "wave speed" in res["interpretation"].lower()
+    def test_ratings(self):
+        ratings = [beta_integrity(force_down=2000, force_up=u)["interpretation"]
+                   for u in (-100, -300, -1000)]
+        assert ratings == ["Slightly damaged", "Damaged", "Broken"]
