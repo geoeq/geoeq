@@ -1147,3 +1147,98 @@ def test_rendon_herrero():
     assert ratio == pytest.approx(2 ** 2.38)
     with pytest.raises(ValueError, match="koppula"):
         ge.compression_index("rendon", wn=45)
+
+
+# --- Soil behaviour type ------------------------------------------------------
+
+def test_cpt_sbt_gives_no_zone_for_unusable_readings():
+    # A gap, stress above qt, zero resistance and negative friction
+    res = ge.cpt_sbt([80, np.nan, -5, 0, 20, 20], [1, 1, 1, 1, -1, np.nan])
+    assert res["zone"] == [6, None, None, None, None, None]
+    assert res["description"][1:] == [None] * 5
+    assert np.isnan(res["Ic"][1:]).all()
+
+
+@pytest.mark.parametrize("Qt, Fr", [(np.nan, 1), (-5, 1), (0, 1), (80, -1),
+                                    (np.inf, 1), (80, np.nan)])
+def test_cpt_sbt_rejects_a_single_unusable_reading(Qt, Fr):
+    with pytest.raises(ValueError, match="Cannot classify"):
+        ge.cpt_sbt(Qt, Fr)
+
+
+def test_cpt_sbt_plot_labels_and_lines():
+    import matplotlib.pyplot as plt
+    ax = ge.cpt_sbt_plot([80], [1.0])["ax"]
+    labels = {t.get_text()[0]: t.get_position() for t in ax.texts}
+    assert sorted(labels) == list("234567")
+    for zone, (Fr, Qt) in labels.items():
+        assert ge.cpt_sbt(Qt, Fr)["zone"] == int(zone)
+    # The lines separate neighbouring zones all along
+    for line, upper in zip(ax.lines, (7, 6, 5, 4, 3)):
+        for Fr, Qt in list(zip(*line.get_data()))[::40]:
+            assert ge.cpt_sbt(Qt * 1.02, Fr)["zone"] == upper
+            assert ge.cpt_sbt(Qt / 1.02, Fr)["zone"] == upper - 1
+    plt.close("all")
+
+
+# --- Classification limits ----------------------------------------------------
+
+def test_uscs_does_not_guess_the_kind_of_fines():
+    soil = dict(gravel=5, sand=87, fines=8, Cu=8, Cc=2)
+    with pytest.raises(ValueError, match="LL and PL"):
+        ge.classify_uscs(**soil)
+    assert ge.classify_uscs(LL=0, PL=0, **soil)["symbol"] == "SW-SM"
+    assert ge.classify_uscs(LL=35, PL=15, **soil)["symbol"] == "SW-SC"
+
+
+@pytest.mark.parametrize("fines, symbol", [(5, "SW-SC"), (12, "SW-SC")])
+def test_uscs_limits_of_the_fines_in_steps_of_a_tenth(fines, symbol):
+    # Fines from 100 - gravel - sand, which is not exact in binary
+    for tenths in range(1, 400):
+        gravel = tenths / 10
+        sand = (1000 - 10 * fines - tenths) / 10
+        res = ge.classify_uscs(LL=35, PL=15, gravel=gravel, sand=sand,
+                               Cu=8, Cc=2)
+        assert res["symbol"] == symbol, (gravel, sand)
+
+
+def test_uscs_plasticity_limits_in_steps_of_a_tenth():
+    # Exact arithmetic in tenths decides; PI on or above the A-line
+    for LL in range(120, 700):
+        for PI in (40, 70, 71):
+            above = 100 * PI >= 73 * (LL - 200)
+            if LL < 500:
+                want = "ML" if not above else "CL-ML" if PI <= 70 else "CL"
+            else:
+                want = "CH" if above else "MH"
+            res = ge.classify_uscs(LL=LL / 10, PL=(LL - PI) / 10, fines=90,
+                                   sand=10)
+            assert res["symbol"] == want, (LL, PI)
+    # On the A-line itself: 0.73 * (60 - 20) = 29.2
+    assert ge.classify_uscs(LL=60, PL=30.8, fines=90,
+                            sand=10)["symbol"] == "CH"
+
+
+def test_aashto_limits_in_steps_of_a_tenth():
+    for tenths in range(1, 400):
+        res = ge.classify_aashto(LL=30, PL=25, gravel=tenths / 10,
+                                 sand=(650 - tenths) / 10)
+        assert res["group"] == "A-2-4", tenths  # exactly 35 % fines
+    for LL in range(200, 400):
+        res = ge.classify_aashto(LL=LL / 10, PL=(LL - 100) / 10, fines=60)
+        assert res["group"] == "A-4", LL  # PI exactly 10
+
+
+# --- Borehole log -------------------------------------------------------------
+
+@pytest.mark.parametrize("n", [1, 2, 3, 4])
+def test_log_plot_depth_increases_downwards(n):
+    import matplotlib.pyplot as plt
+    profile = ge.SoilProfile([(0, 2, ge.Soil("Fill", gamma=18)),
+                              (2, 8, ge.Soil("Clay", gamma=17))])
+    fig = ge.log_plot({f"BH{i}": profile for i in range(n)})
+    assert len(fig.axes) == n
+    for ax in fig.axes:
+        top, deep = (ax.transData.transform((0, z))[1] for z in (0, 8))
+        assert top > deep  # higher on the page
+    plt.close("all")

@@ -752,7 +752,9 @@ group name (e.g. \texttt{"Lean clay"}). Decision flow:
       the $A$-line with $LL < 50$: \texttt{CL} for $PI > 7$ and
       \texttt{CL-ML} for $4 \leq PI \leq 7$; otherwise \texttt{ML}.
 \item Otherwise $\to$ coarse grained: gravel/sand split at the
-      coarse fraction; well/poorly graded from $C_u, C_c$.
+      coarse fraction; well/poorly graded from $C_u, C_c$. From 5\% fines
+      on, \texttt{LL} and \texttt{PL} are needed too; for non-plastic fines
+      give 0 for both.
 \end{enumerate}
 \end{funcbox}
 
@@ -760,7 +762,7 @@ group name (e.g. \texttt{"Lean clay"}). Decision flow:
 ge.classify_uscs(LL=48, PL=22, gravel=5, sand=20, fines=75)
 \end{lstlisting}
 \begin{lstlisting}[style=output]
-{'group_symbol': 'CL', 'group_name': 'Lean clay'}
+{'symbol': 'CL', 'name': 'Lean clay'}
 \end{lstlisting}
 
 \subsection{\texttt{ge.classify\_aashto(LL, PL, ...)}}
@@ -1328,6 +1330,10 @@ ge.cpt_ic(Qt=80, Fr=1.2)
 \begin{lstlisting}[style=output]
 1.951   # SBT zone 6, 'Sands - clean sand to silty sand'
 \end{lstlisting}
+
+\texttt{ge.cpt\_sbt} returns the zone. A reading that cannot be classified
+(a gap, or $Q_t \leq 0$) gets \texttt{None} in an array and raises an error
+on its own.
 
 \subsection{\texttt{ge.cpt\_sbt\_plot(Qt, Fr)}}
 

@@ -46,6 +46,10 @@ These raise an error or need a new input where they used to return a number:
   and unreadable rows raise an error, and so does an AGS file with several
   soundings unless you give `loca_id`.
 - `method="vucetic_dobry"` ends at 1 % strain, like the chart.
+- `classify_uscs` needs `LL` and `PL` from 5 % fines on, not only above 12 %.
+  Give 0 for both if the fines are non-plastic.
+- `cpt_sbt` raises an error for a single reading it cannot classify. In an
+  array the zone and the description of such a reading are None.
 
 ### Fixed — recheck earlier results from these functions
 
@@ -77,6 +81,12 @@ Unsafe before (capacity or safety was overestimated):
   (1.1 to 1.7 times too much damping). `N_cycles` was ignored.
 - `modulus_reduction`, `damping_ratio` with `method="vucetic_dobry"`: a rough
   curve instead of the published chart.
+- `cpt_sbt`: gaps and readings with Qt below zero came out as zone 7,
+  "Gravelly sand to dense sand".
+- `cpt_sbt_plot`: five of the six zone names stood in the wrong zone, so a
+  clay could be read as a silt mixture.
+- `classify_uscs`: with 5 to 12 % fines and no `LL` and `PL`, the fines were
+  taken as silt.
 - `bearing_capacity`: with B > L the long side was used in the width and
   depth terms (up to 40 % too high). The shorter side is now the width.
 - `earth_pressure` with cohesion: the tension zone was subtracted from the
@@ -132,6 +142,9 @@ Other corrections:
   longer extrapolate. The standard loads were 0.8 % low.
 - `compression_index(method="rendon")`: was another author's formula.
 - `spt_friction_angle(method="peck")`: 1.1 degrees too low.
+- `classify_uscs`, `classify_aashto`: rounding noise could change the group
+  of a soil exactly on a limit, such as 5 % fines or PI = 7.
+- `log_plot`: the depth axis was upside down for an even number of boreholes.
 - `hansen_80`: plotted sqrt(s/Q) instead of sqrt(s)/Q (32 kN for a 1000 kN
   pile).
 - `lefranc_test`: used the head as the cavity length; `method` was ignored.

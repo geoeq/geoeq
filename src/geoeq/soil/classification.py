@@ -61,6 +61,15 @@ def _a_line(LL):
     return 0.73 * (LL - 20.0)
 
 
+def _exact(value):
+    """Remove the rounding noise of a sum, so limits like 5 % or PI = 7 hold."""
+    return round(value, 6)
+
+
+def _on_or_above_a_line(LL, PL):
+    return _exact(LL - PL - _a_line(LL)) >= 0
+
+
 def _fines_group(LL, PL):
     """Plasticity group of the fines (ASTM D2487).
 
@@ -68,8 +77,8 @@ def _fines_group(LL, PL):
     'CM' -- silty clay: 4 <= PI <= 7 and on or above the A-line
     'M'  -- silty: PI < 4 or below the A-line
     """
-    PI = LL - PL
-    if PI < 4 or PI < _a_line(LL):
+    PI = _exact(LL - PL)
+    if PI < 4 or not _on_or_above_a_line(LL, PL):
         return "M"
     return "C" if PI > 7 else "CM"
 
@@ -115,11 +124,14 @@ def _classify_coarse(gravel, sand, fines, LL, PL, Cu, Cc):
             well = (Cu >= 6) and (1 <= Cc <= 3)
         grade = "W" if well else "P"
 
-        if LL is not None and PL is not None:
-            # ASTM groups CL-ML fines with clay here (e.g. SW-SC).
-            fine_sym = "M" if _fines_group(LL, PL) == "M" else "C"
-        else:
-            fine_sym = "M"
+        if LL is None or PL is None:
+            raise ValueError(
+                "LL and PL are required when 5% <= fines <= 12%, to tell "
+                "silty from clayey fines. For non-plastic fines give "
+                "LL=0, PL=0."
+            )
+        # ASTM groups CL-ML fines with clay here (e.g. SW-SC).
+        fine_sym = "M" if _fines_group(LL, PL) == "M" else "C"
 
         return f"{prefix}{grade}-{prefix}{fine_sym}"
 
@@ -136,7 +148,7 @@ def _classify_fine(LL, PL, organic=False):
     else:
         if organic:
             return "OH"
-        if LL - PL >= _a_line(LL):
+        if _on_or_above_a_line(LL, PL):
             return "CH"
         else:
             return "MH"
@@ -159,9 +171,10 @@ def classify_uscs(
     Parameters
     ----------
     LL : float, optional
-        Liquid limit (%).
+        Liquid limit (%).  Required when fines are 5 % or more.
     PL : float, optional
-        Plastic limit (%).
+        Plastic limit (%).  Required when fines are 5 % or more.  For
+        non-plastic fines give ``LL=0, PL=0``.
     gravel : float, optional
         Gravel fraction (% retained on No. 4 / 4.75 mm sieve). Default 0.
     sand : float, optional
@@ -171,9 +184,9 @@ def classify_uscs(
         Fines content (% passing No. 200).  If not given, computed as
         ``100 - gravel - sand``.
     Cu : float, optional
-        Uniformity coefficient.  Required when fines < 12 %.
+        Uniformity coefficient.  Required when fines are 12 % or less.
     Cc : float, optional
-        Coefficient of curvature.  Required when fines < 12 %.
+        Coefficient of curvature.  Required when fines are 12 % or less.
     organic : bool, optional
         ``True`` if oven-dried LL is < 75% of non-dried LL (organic soil
         indicator per ASTM D2487). Default ``False``.
@@ -203,7 +216,7 @@ def classify_uscs(
 
     Well-graded sand:
 
-    >>> classify_uscs(gravel=5, sand=90, fines=5, Cu=8, Cc=2)
+    >>> classify_uscs(gravel=5, sand=91, fines=4, Cu=8, Cc=2)
     {'symbol': 'SW', 'name': 'Well-graded sand'}
 
     Fat clay:
@@ -226,10 +239,7 @@ def classify_uscs(
             f"(gravel={gravel}, sand={sand}, fines={fines})."
         )
 
-    if LL is not None and PL is not None:
-        PI = LL - PL
-    else:
-        PI = None
+    fines = _exact(fines)
 
     if fines >= 50:
         symbol = _classify_fine(LL, PL, organic=organic)
@@ -256,7 +266,7 @@ def _group_index(LL, PL, fines, group):
     GI = 0.01 * (fines - 15) * (LL - PL - 10)
     if not group.startswith("A-2"):
         GI += (fines - 35) * (0.2 + 0.005 * (LL - 40))
-    return max(0, int(np.floor(GI + 0.5)))
+    return max(0, int(np.floor(_exact(GI) + 0.5)))
 
 
 def _aashto_granular(LL, PI, p10, p40, fines):
@@ -367,7 +377,8 @@ def classify_aashto(LL, PL, gravel=0.0, sand=0.0, fines=None,
             "passing_40 must lie between the fines and the part passing "
             "No. 10.")
 
-    PI = LL - PL
+    fines = _exact(fines)
+    PI = _exact(LL - PL)
     if fines <= 35:
         group = _aashto_granular(LL, PI, p10, passing_40, fines)
     elif PI <= 10:
@@ -375,7 +386,7 @@ def classify_aashto(LL, PL, gravel=0.0, sand=0.0, fines=None,
     elif LL <= 40:
         group = "A-6"
     else:
-        group = "A-7-5" if PI <= LL - 30 else "A-7-6"
+        group = "A-7-5" if PI <= _exact(LL - 30) else "A-7-6"
 
     return {"group": group,
             "group_index": _group_index(LL, PL, fines, group),

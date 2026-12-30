@@ -295,7 +295,7 @@ def mesh(profile: SoilProfile, dz: float = 0.5) -> np.ndarray:
     return np.arange(profile.top, profile.bottom + dz / 2, dz)
 
 
-def log_plot(boreholes, save_as=None):  # pragma: no cover -- light stub
+def log_plot(boreholes, save_as=None):
     """Multi-borehole log plot.
 
     Parameters
@@ -321,7 +321,7 @@ def log_plot(boreholes, save_as=None):  # pragma: no cover -- light stub
         ax.set_xlim(0, 1)
         ax.set_xticks([])
         ax.set_title(name)
-        ax.invert_yaxis()
+    axes[0].invert_yaxis()  # once: the axes share it
     axes[0].set_ylabel("Depth (m)")
     if save_as:
         fig.savefig(save_as, dpi=300, bbox_inches="tight")

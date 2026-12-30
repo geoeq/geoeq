@@ -183,6 +183,15 @@ def cpt_sbt(
         ``'zone'`` : int or list — Robertson zone number (2–7).
         ``'description'`` : str or list — soil type description.
 
+        In an array, a reading that cannot be classified (a gap, Qt of zero
+        or less, a negative Fr) has Ic nan, and None for the zone and the
+        description.
+
+    Raises
+    ------
+    ValueError
+        If a single reading cannot be classified.
+
     References
     ----------
     Robertson (2009), Table 1.
@@ -194,7 +203,14 @@ def cpt_sbt(
     >>> res['zone']
     6
     """
-    Ic_val = cpt_ic(Qt, Fr)
+    Qt_a, Fr_a = np.broadcast_arrays(np.asarray(Qt, dtype=float),
+                                     np.asarray(Fr, dtype=float))
+    valid = np.isfinite(Qt_a) & np.isfinite(Fr_a) & (Qt_a > 0) & (Fr_a >= 0)
+    if Qt_a.ndim == 0 and not valid:
+        raise ValueError(
+            f"Cannot classify Qt = {Qt}, Fr = {Fr}: Qt must be above 0 and "
+            "Fr must not be negative.")
+    Ic_val = cpt_ic(np.where(valid, Qt_a, np.nan), Fr_a)
 
     _ZONES = [
         (3.60, 2, "Organic soils — clay"),
@@ -206,6 +222,8 @@ def cpt_sbt(
     ]
 
     def _classify_one(ic):
+        if np.isnan(ic):
+            return None, None
         for threshold, zone, desc in _ZONES:
             if ic > threshold:
                 return zone, desc
@@ -484,17 +502,18 @@ def cpt_sbt_plot(
     # Draw Ic contours
     Fr_grid = np.logspace(-1, 1, 300)
     for Ic_val, ls in [(1.31, "--"), (2.05, "--"), (2.60, "--"), (2.95, "--"), (3.60, "--")]:
-        Qt_contour = 10 ** (3.47 - np.sqrt(Ic_val ** 2 - (np.log10(Fr_grid) + 1.22) ** 2))
-        mask = np.isfinite(Qt_contour) & (Qt_contour > 0)
-        ax.plot(Fr_grid[mask], Qt_contour[mask], "k", ls=ls, alpha=0.4, linewidth=0.8)
+        root = Ic_val ** 2 - (np.log10(Fr_grid) + 1.22) ** 2
+        inside = root >= 0
+        Qt_contour = 10 ** (3.47 - np.sqrt(root[inside]))
+        ax.plot(Fr_grid[inside], Qt_contour, "k", ls=ls, alpha=0.4, linewidth=0.8)
 
     # Zone labels
     zone_labels = {
-        (0.5, 300): "7\nGravelly\nsand",
-        (0.7, 50): "6\nClean sand",
-        (1.5, 15): "5\nSand\nmixtures",
-        (3.0, 5): "4\nSilt\nmixtures",
-        (4.0, 2): "3\nClay",
+        (0.2, 400): "7\nGravelly\nsand",
+        (0.4, 90): "6\nClean sand",
+        (0.8, 30): "5\nSand\nmixtures",
+        (1.6, 12): "4\nSilt\nmixtures",
+        (3.0, 5): "3\nClay",
         (6.0, 1.5): "2\nOrganic",
     }
     for (fr_pos, qt_pos), label in zone_labels.items():
