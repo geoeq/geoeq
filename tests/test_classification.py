@@ -106,11 +106,9 @@ class TestClassifyUSCS:
         assert result["symbol"] == "OH"
 
     def test_silty_clay_cl_ml(self):
-        # LL < 50, PI in the CL-ML zone (4 <= PI, but borderline)
-        # LL=28, PL=25, PI=3 < 4 but also < A-line → this should be ML
-        # For CL-ML: need PI >= 4 and PI < A-line
-        # LL=30, PL=26, PI=4, A-line = 0.73*(30-20) = 7.3, PI=4 < 7.3 → CL-ML
-        result = classify_uscs(LL=30, PL=26, fines=80, gravel=5, sand=15)
+        # CL-ML: 4 <= PI <= 7 and on or above the A-line
+        # LL=24, PL=18, PI=6, A-line = 0.73*(24-20) = 2.9 → CL-ML
+        result = classify_uscs(LL=24, PL=18, fines=80, gravel=5, sand=15)
         assert result["symbol"] == "CL-ML"
 
     # --- Validation ---
@@ -144,19 +142,16 @@ class TestClassifyAASHTO:
     """Tests for classify_aashto() against Das (2021) Table 4.4."""
 
     def test_a1a_stone_fragments(self):
-        result = classify_aashto(LL=25, PL=20, gravel=60, sand=30, fines=10)
+        result = classify_aashto(LL=25, PL=20, gravel=60, sand=30, fines=10,
+                                 passing_40=20)
         assert result["group"] == "A-1-a"
         assert result["group_index"] == 0
 
     def test_a3_fine_sand(self):
-        # fines <= 10, PI = 0 (NP), but need LL > 40 or PI > 6 to skip A-1
-        # A-3 is non-plastic fine sand: use NP with fines just right
-        # Actually A-1-a catches LL<=40, PI<=6, fines<=15 first.
-        # A-3 requires fines<=10 AND NP. Per Das Table 4.4 the distinguishing
-        # factor for A-3 vs A-1 is % passing No. 40 (>51%), which we don't
-        # model. With our simplified check, test the A-1-a path instead.
-        result = classify_aashto(LL=0, PL=0, gravel=5, sand=90, fines=5)
-        assert result["group"] == "A-1-a"
+        # Non-plastic, fines <= 10, and more than 51 % passing No. 40
+        result = classify_aashto(LL=0, PL=0, gravel=5, sand=90, fines=5,
+                                 passing_40=80)
+        assert result["group"] == "A-3"
 
     def test_a4_silty(self):
         # fines > 35, LL <= 40, PI <= 10

@@ -94,10 +94,10 @@ def test_rect_corner_vs_centre():
 # --- Westergaard -----------------------------------------------------
 
 def test_westergaard_textbook_value_mu0():
-    # Per Das (2010) Eq. 6.13, mu=0, r=0: Δσz = 2P/(π·z²).
+    # mu=0, r=0: Δσz = P/(π·z²).
     P, z = 100, 2
     s = westergaard_point(P, z, r=0, mu=0.0)
-    expected = 2 * P / (np.pi * z ** 2)
+    expected = P / (np.pi * z ** 2)
     assert s == pytest.approx(expected, rel=0.005)
 
 

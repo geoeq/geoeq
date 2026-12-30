@@ -23,7 +23,8 @@ enr               Engineering News Record Formula.
 Pile Integrity
 --------------
 pile_impedance    Impedance Z = EA/c.
-beta_integrity    Beta ratio for pile length verification.
+beta_integrity    Beta: remaining cross-section from the reflected wave.
+pile_length_ratio Measured over known pile length.
 
 References
 ----------
@@ -83,12 +84,13 @@ def davisson(
     .. math::
 
         \Delta_{\text{offset}} = \frac{P \, L}{A \, E}
-            + 3.81 + \frac{D}{4.724}
+            + 3.81 + \frac{D}{120}
 
     Parameters
     ----------
     load : array_like
-        Applied loads (kN), monotonically increasing.
+        Applied loads (kN), in the order of the test. A falling load after
+        the peak may be included.
     settlement : array_like
         Corresponding pile-head settlements (mm).
     diameter : float
@@ -109,7 +111,7 @@ def davisson(
         ``'settlement_at_failure'`` : float
             Settlement at the failure load (mm).
         ``'elastic_compression_offset'`` : float
-            The fixed offset :math:`\Delta_0` (mm) = 3.81 + D/4.724.
+            The fixed offset :math:`\Delta_0` (mm) = 3.81 + D/120.
 
     Notes
     -----
@@ -141,11 +143,6 @@ def davisson(
     check_positive(length, "length")
     check_positive(area, "area")
     check_positive(elastic_modulus, "elastic_modulus")
-
-    # Sort by load
-    idx = np.argsort(Q)
-    Q = Q[idx]
-    s = s[idx]
 
     # Convert diameter mm -> inches for offset formula, then back to mm
     D_in = diameter / 25.4
@@ -407,12 +404,12 @@ def hansen_80(
     r"""
     Hansen's 80 %% Method (1963).
 
-    Plot :math:`\sqrt{\Delta / Q}` versus :math:`\Delta`.  At large
+    Plot :math:`\sqrt{\Delta} / Q` versus :math:`\Delta`.  At large
     settlements the relationship becomes linear:
 
     .. math::
 
-        \sqrt{\frac{\Delta}{Q}} = a \, \Delta + b
+        \frac{\sqrt{\Delta}}{Q} = a \, \Delta + b
 
     The ultimate capacity is:
 
@@ -426,9 +423,8 @@ def hansen_80(
 
         \Delta_u = \frac{b}{a}
 
-    The name "80 %% method" comes from the fact that at the ultimate
-    load the pile mobilises 80 %% of its capacity for any
-    settlement beyond :math:`\Delta_u`.
+    The name "80 %% method" comes from the shape of this curve: 80 %% of the
+    ultimate load is reached at one quarter of :math:`\Delta_u`.
 
     Parameters
     ----------
@@ -469,10 +465,10 @@ def hansen_80(
     Examples
     --------
     >>> from geoeq.site.pile_load import hansen_80
-    >>> Q = [100, 200, 400, 600, 800, 1000, 1200]
-    >>> s = [0.5, 1.2, 3.0, 5.5, 9.0, 14.0, 21.0]
+    >>> Q = [300, 500, 700, 800, 900, 960, 1000]
+    >>> s = [0.5, 1.4, 3.4, 5.0, 8.0, 12.0, 20.0]
     >>> res = hansen_80(Q, s)
-    >>> res['Qu_hansen'] > 0
+    >>> bool(980 < res['Qu_hansen'] < 1020)
     True
     """
     Q = np.asarray(load, dtype=float)
@@ -492,7 +488,7 @@ def hansen_80(
     if i0 < 0 or i1 > n or i0 >= i1:
         raise ValueError("Invalid start_index / end_index range.")
 
-    y = np.sqrt(s / Q)  # sqrt(mm / kN)
+    y = np.sqrt(s) / Q  # sqrt(mm) / kN
 
     x_fit = s[i0:i1]
     y_fit = y[i0:i1]
@@ -544,7 +540,7 @@ def fhwa_5_percent(
     Parameters
     ----------
     load : array_like
-        Applied loads (kN).
+        Applied loads (kN), in the order of the test.
     settlement : array_like
         Corresponding settlements (mm).
     diameter : float
@@ -554,7 +550,8 @@ def fhwa_5_percent(
     -------
     dict
         ``'Qu_fhwa'`` : float
-            Failure load (kN) at 5 %% diameter settlement.
+            Load (kN) when the settlement first reaches 5 %% of the
+            diameter, or ``nan`` if the readings do not cover it.
         ``'settlement_criterion'`` : float
             5 %% of diameter (mm).
 
@@ -580,18 +577,12 @@ def fhwa_5_percent(
 
     s_crit = 0.05 * diameter  # mm
 
-    idx = np.argsort(s)
-    Q_sorted = Q[idx]
-    s_sorted = s[idx]
-
-    if s_crit > s_sorted[-1]:
-        Qu = float("nan")
-    elif s_crit <= s_sorted[0]:
-        Qu = float(Q_sorted[0])
-    else:
-        from scipy.interpolate import interp1d
-        interp = interp1d(s_sorted, Q_sorted, kind="linear")
-        Qu = float(interp(s_crit))
+    Qu = float("nan")
+    for i in range(1, len(s)):
+        if s[i - 1] <= s_crit <= s[i]:
+            frac = (s_crit - s[i - 1]) / (s[i] - s[i - 1]) if s[i] > s[i - 1] else 0.0
+            Qu = float(Q[i - 1] + frac * (Q[i] - Q[i - 1]))
+            break
 
     return {
         "Qu_fhwa": Qu,
@@ -716,6 +707,8 @@ def hiley(
     efficiency: float,
     set_per_blow: float,
     elastic_compression: float,
+    pile_weight: float = None,
+    restitution: float = None,
 ) -> Dict[str, float]:
     r"""
     Hiley Driving Formula — ultimate pile capacity from driving data.
@@ -723,6 +716,10 @@ def hiley(
     .. math::
 
         Q_u = \frac{W \, h \, \eta}{s + c/2}
+              \cdot \frac{W + e^2 P}{W + P}
+
+    The second factor is the energy left after the impact. Without it the
+    capacity is too high, the more so for a heavy pile.
 
     Parameters
     ----------
@@ -752,12 +749,18 @@ def hiley(
         Total temporary (elastic) compression, c (m).
         Sum of pile, soil, and driving cap compressions.
         Typical range: 0.002 -- 0.025 m.
+    pile_weight : float
+        Weight of the pile with its helmet, P (kN). Required.
+    restitution : float
+        Coefficient of restitution of the hammer cushion, e (0 to 1).
+        Required.
 
     Returns
     -------
     dict
         ``'Qu_hiley'`` : float — Ultimate pile capacity (kN).
         ``'energy_input'`` : float — Hammer energy W*h*eta (kN*m).
+        ``'blow_efficiency'`` : float — (W + e^2 P) / (W + P).
 
     References
     ----------
@@ -768,15 +771,22 @@ def hiley(
     --------
     >>> from geoeq.site.pile_load import hiley
     >>> res = hiley(hammer_weight=50, drop_height=1.5, efficiency=0.85,
-    ...            set_per_blow=0.010, elastic_compression=0.005)
-    >>> res['Qu_hiley'] > 0
-    True
+    ...            set_per_blow=0.010, elastic_compression=0.005,
+    ...            pile_weight=30, restitution=0.4)
+    >>> round(res['Qu_hiley'], 1)
+    3493.5
     """
     check_positive(hammer_weight, "hammer_weight")
     check_positive(drop_height, "drop_height")
     check_range(efficiency, "efficiency", 0.0, 1.0)
     check_positive(set_per_blow, "set_per_blow")
     check_non_negative(elastic_compression, "elastic_compression")
+    if pile_weight is None or restitution is None:
+        raise ValueError(
+            "Hiley's formula needs pile_weight (with helmet, kN) and "
+            "restitution (0 to 1) for the energy lost in the impact.")
+    check_positive(pile_weight, "pile_weight")
+    check_range(restitution, "restitution", 0.0, 1.0)
 
     W = hammer_weight
     h = drop_height
@@ -785,11 +795,13 @@ def hiley(
     c = elastic_compression
 
     energy = W * h * eta
-    Qu = energy / (s + c / 2.0)
+    blow = (W + restitution ** 2 * pile_weight) / (W + pile_weight)
+    Qu = energy * blow / (s + c / 2.0)
 
     return {
         "Qu_hiley": float(Qu),
         "energy_input": float(energy),
+        "blow_efficiency": float(blow),
     }
 
 
@@ -1021,69 +1033,116 @@ def pile_impedance(
 
 
 def beta_integrity(
-    measured_length: float,
-    known_length: float,
+    *,
+    force_down: float,
+    force_up: float,
+    shaft_resistance: float = 0.0,
 ) -> Dict[str, float]:
     r"""
-    Beta integrity factor — pile length verification from sonic test.
+    Beta integrity factor of a driven pile from a dynamic test.
+
+    A reduced section sends a tension wave back to the pile head before the
+    toe reflection arrives. Beta is the impedance left there, as a part of
+    that of the sound pile:
 
     .. math::
 
-        \beta = \frac{L_{\text{measured}}}{L_{\text{known}}}
+        \alpha = \frac{R/2 - F_u}{F_d - R}
+        \qquad
+        \beta = \frac{1 - \alpha}{1 + \alpha} = \frac{Z_2}{Z_1}
 
     Parameters
     ----------
-    measured_length : float
-        Length obtained from low-strain integrity test (m).
-    known_length : float
-        As-built or design pile length (m).
+    force_down : float
+        Downward wave at the first impact peak, (F + Z v)/2 (kN).
+    force_up : float
+        Upward wave at its local minimum before the toe reflection,
+        (F - Z v)/2 (kN). Negative for tension.
+    shaft_resistance : float, default 0
+        Total shaft resistance above that depth, with damping (kN).
 
     Returns
     -------
     dict
-        ``'beta'`` : float — Ratio of measured to known length.
-        ``'interpretation'`` : str — Qualitative assessment.
+        ``'beta'`` : float — Remaining part of the cross-section.
+        ``'interpretation'`` : str — Rating of Rausche & Goble (1979).
 
     Notes
     -----
-    Interpretation guide:
+    ============= ===============
+    Beta          Rating
+    ============= ===============
+    1.0           Uniform
+    0.8 -- 1.0    Slightly damaged
+    0.6 -- 0.8    Damaged
+    < 0.6         Broken
+    ============= ===============
 
-    ============= =========================================
-    Beta range    Interpretation
-    ============= =========================================
-    0.95 -- 1.05  Intact — no significant defect detected
-    0.80 -- 0.95  Possible defect — further investigation
-    < 0.80        Likely severe defect or shortened pile
-    > 1.05        Possible bulging or wave speed error
-    ============= =========================================
+    The method does not see damage at the pile toe.
+
+    For the measured over the known length of a pile, which this function
+    used to return, see :func:`pile_length_ratio`.
 
     References
     ----------
-    ASTM D5882 (2016). Standard Test Method for Low Strain Integrity
-    Testing of Deep Foundations.
+    Rausche, F. & Goble, G. G. (1979). "Determination of pile damage by
+    top measurements." *Behavior of Deep Foundations*, ASTM STP 670.
 
     Examples
     --------
     >>> from geoeq.site.pile_load import beta_integrity
-    >>> res = beta_integrity(measured_length=14.5, known_length=15.0)
-    >>> round(res['beta'], 3)
+    >>> res = beta_integrity(force_down=2000, force_up=-300)
+    >>> round(res['beta'], 2), res['interpretation']
+    (0.74, 'Damaged')
+    """
+    check_positive(force_down, "force_down")
+    check_non_negative(shaft_resistance, "shaft_resistance")
+    if shaft_resistance >= force_down:
+        raise ValueError("shaft_resistance must be below force_down.")
+
+    a = (0.5 * shaft_resistance - force_up) / (force_down - shaft_resistance)
+    if not -1 < a <= 1:
+        raise ValueError(
+            "force_up does not fit a reflection of force_down.")
+    beta = (1 - a) / (1 + a)
+
+    if beta >= 1.0 - 1e-9:
+        interp = "Uniform"
+    elif beta >= 0.8:
+        interp = "Slightly damaged"
+    elif beta >= 0.6:
+        interp = "Damaged"
+    else:
+        interp = "Broken"
+
+    return {"beta": float(beta), "interpretation": interp}
+
+
+def pile_length_ratio(measured_length: float, known_length: float) -> float:
+    """
+    Measured over known pile length, from a low-strain integrity test.
+
+    A ratio below 1 means an early reflection (a defect or a short pile), or
+    a wave speed that was set too low. The wave speed of concrete alone varies
+    by several per cent, so the ratio is not a pass or fail limit.
+
+    Parameters
+    ----------
+    measured_length : float
+        Length from the low-strain test (m).
+    known_length : float
+        As-built or design length (m).
+
+    Returns
+    -------
+    float
+
+    Examples
+    --------
+    >>> from geoeq.site.pile_load import pile_length_ratio
+    >>> round(pile_length_ratio(14.5, 15.0), 3)
     0.967
     """
     check_positive(measured_length, "measured_length")
     check_positive(known_length, "known_length")
-
-    beta = measured_length / known_length
-
-    if 0.95 <= beta <= 1.05:
-        interp = "Intact — no significant defect detected."
-    elif 0.80 <= beta < 0.95:
-        interp = "Possible defect — further investigation recommended."
-    elif beta < 0.80:
-        interp = "Likely severe defect or shortened pile."
-    else:
-        interp = "Possible bulging or wave speed calibration error."
-
-    return {
-        "beta": float(beta),
-        "interpretation": interp,
-    }
+    return float(measured_length / known_length)

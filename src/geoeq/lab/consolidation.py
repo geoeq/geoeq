@@ -6,7 +6,7 @@ Functions
 oedometer
     Process one-dimensional consolidation data → e-log(p) curve, Cc, Cr.
 preconsolidation
-    Determine preconsolidation pressure by Casagrande or Pacheco-Silva.
+    Determine preconsolidation pressure by Casagrande's construction.
 compression_index
     Empirical correlations for Cc (6 methods).
 cv
@@ -27,6 +27,26 @@ import numpy as np
 from geoeq.core.validation import check_positive, check_non_negative
 
 
+def _virgin_loading(s: np.ndarray) -> np.ndarray:
+    """Indices of the readings at a higher stress than any before them."""
+    previous_max = np.concatenate(([0.0], np.maximum.accumulate(s)[:-1]))
+    return np.flatnonzero(s > previous_max)
+
+
+def _swelling_index(log_s: np.ndarray, e: np.ndarray) -> Optional[float]:
+    """Slope of the longest unloading branch, or None without unloading."""
+    best, slope, i = 0.0, None, 0
+    while i < len(log_s) - 1:
+        j = i
+        while j < len(log_s) - 1 and log_s[j + 1] < log_s[j]:
+            j += 1
+        drop = log_s[i] - log_s[j]
+        if drop > best:
+            best, slope = drop, float((e[j] - e[i]) / drop)
+        i = max(j, i + 1)
+    return slope
+
+
 def oedometer(
     stress: Union[List[float], np.ndarray],
     void_ratio: Union[List[float], np.ndarray],
@@ -45,18 +65,20 @@ def oedometer(
     Parameters
     ----------
     stress : array_like
-        Effective vertical stress for each load step (kPa). Must be > 0.
+        Effective vertical stress for each load step (kPa), > 0, in the
+        order of the test. Unloading and reloading steps may be included.
     void_ratio : array_like
         Void ratio at end of each load step.
 
     Returns
     -------
     dict
-        ``'stress'`` : ndarray — sorted stresses (kPa).
+        ``'stress'`` : ndarray — stresses in test order (kPa).
         ``'void_ratio'`` : ndarray — corresponding void ratios.
-        ``'Cc'`` : float — compression index (slope of VCL on e–log p).
-        ``'Cr'`` : float — recompression index (slope of recompression
-        portion, estimated from first two points).
+        ``'Cc'`` : float — compression index: steepest slope between
+        first-time loading steps on e–log p.
+        ``'Cr'`` : float — recompression index: slope of the longest
+        unloading branch or, without unloading, of the first two points.
 
     References
     ----------
@@ -68,8 +90,8 @@ def oedometer(
     >>> stress = [25, 50, 100, 200, 400, 800]
     >>> e = [0.88, 0.86, 0.82, 0.74, 0.62, 0.48]
     >>> res = oedometer(stress, e)
-    >>> round(res['Cc'], 2)
-    0.46
+    >>> round(res['Cc'], 3)
+    0.465
     """
     s = np.asarray(stress, dtype=float)
     e = np.asarray(void_ratio, dtype=float)
@@ -83,26 +105,18 @@ def oedometer(
     for v in e:
         check_non_negative(v, "void_ratio")
 
-    idx = np.argsort(s)
-    s = s[idx]
-    e = e[idx]
-
     log_s = np.log10(s)
+    virgin = _virgin_loading(s)
+    if len(virgin) < 3:
+        raise ValueError(
+            "Need at least 3 steps of increasing stress. Give the readings "
+            "in the order of the test.")
+    slopes = -np.diff(e[virgin]) / np.diff(log_s[virgin])
 
-    # Cc: slope of steepest segment on e vs log(p) (virgin compression)
-    slopes = []
-    for i in range(len(s) - 1):
-        dlog = log_s[i + 1] - log_s[i]
-        if dlog > 0:
-            slopes.append(-(e[i + 1] - e[i]) / dlog)
-        else:
-            slopes.append(0.0)
-
-    Cc = float(max(slopes)) if slopes else 0.0
-
-    # Cr: slope of first two points (recompression)
-    dlog0 = log_s[1] - log_s[0]
-    Cr = float(-(e[1] - e[0]) / dlog0) if dlog0 > 0 else 0.0
+    Cc = float(max(slopes.max(), 0.0))
+    Cr = _swelling_index(log_s, e)
+    if Cr is None:
+        Cr = float(slopes[0])
 
     return {
         "stress": s,
@@ -128,10 +142,15 @@ def preconsolidation(
     4. The intersection of the bisector with the virgin compression
        line (VCL) gives :math:`p_c`.
 
+    The VCL is the steepest segment between first-time loading steps. The
+    curvature comes from a smooth curve fitted to the loading steps: two
+    straight limbs with a rounded corner, whose steep limb is the VCL.
+    Unloading and reloading steps are left out.
+
     Parameters
     ----------
     stress : array_like
-        Effective vertical stress (kPa), > 0.
+        Effective vertical stress (kPa), > 0, in the order of the test.
     void_ratio : array_like
         Void ratio at each load step.
     method : {'casagrande'}, default ``'casagrande'``
@@ -142,6 +161,11 @@ def preconsolidation(
     dict
         ``'pc'`` : float — preconsolidation pressure (kPa).
         ``'method'`` : str.
+
+    Raises
+    ------
+    ValueError
+        If the curve has no clear bend, so that no value can be read.
 
     References
     ----------
@@ -162,42 +186,56 @@ def preconsolidation(
 
     s = np.asarray(stress, dtype=float)
     e = np.asarray(void_ratio, dtype=float)
-    if len(s) < 4:
-        raise ValueError("Need at least 4 data points for Casagrande method.")
+    if len(s) != len(e):
+        raise ValueError("stress and void_ratio must have the same length.")
+    check_positive(s, "stress")
+    keep = _virgin_loading(s)
+    if len(keep) < 4:
+        raise ValueError(
+            "Need at least 4 data points of increasing stress for the "
+            "Casagrande method. Give the readings in the order of the test.")
+    x, e = np.log10(s[keep]), e[keep]
 
-    idx = np.argsort(s)
-    s = s[idx]
-    e = e[idx]
-    log_s = np.log10(s)
+    # Virgin compression line: the steepest segment.
+    slopes = np.diff(e) / np.diff(x)
+    j = int(np.argmin(slopes))
+    vcl_slope = slopes[j]
+    vcl_intercept = e[j] - vcl_slope * x[j]
+    if j == 0 or vcl_slope >= 0 or slopes[0] <= 0.8 * vcl_slope:
+        raise ValueError(
+            "The curve has no clear bend from recompression to virgin "
+            "compression, so the preconsolidation pressure cannot be read.")
 
-    from scipy.interpolate import PchipInterpolator
-    interp = PchipInterpolator(log_s, e)
-    log_s_fine = np.linspace(log_s[0], log_s[-1], 500)
-    e_fine = interp(log_s_fine)
+    # e = VCL - ds * k * ln(1 + exp((x0 - x) / k)): ds is the difference in
+    # slope between the limbs, x0 the corner and k its roundness.
+    from scipy.optimize import least_squares
+    x_fit, e_fit = x[:j + 2], e[:j + 2]
 
-    e_1 = interp(log_s_fine, 1)
-    e_2 = interp(log_s_fine, 2)
-    curvature = np.abs(e_2) / (1 + e_1 ** 2) ** 1.5
-    i_max = np.argmax(curvature)
+    def misfit(p):
+        ds, x0, k = p
+        return (vcl_intercept + vcl_slope * x_fit
+                - ds * k * np.logaddexp(0, (x0 - x_fit) / k) - e_fit)
 
-    tangent_slope = float(e_1[i_max])
-    e_mc = float(e_fine[i_max])
-    log_mc = float(log_s_fine[i_max])
+    bounds = ([0.0, x[0], 0.03], [-vcl_slope, x_fit[-1], 1.0])
+    fits = [least_squares(misfit, [-0.9 * vcl_slope, start, 0.1],
+                          bounds=bounds)
+            for start in (x_fit[1], x_fit.mean(), 0.5 * (x_fit[-2] + x_fit[-1]))]
+    ds, x0, k = min(fits, key=lambda f: f.cost).x
 
-    # VCL: last two points (steepest part)
-    vcl_slope = (e[-1] - e[-2]) / (log_s[-1] - log_s[-2])
-    vcl_intercept = e[-1] - vcl_slope * log_s[-1]
+    grid = np.linspace(x_fit[0], x_fit[-1], 2001)
+    w = 1.0 / (1.0 + np.exp((grid - x0) / k))  # 1 on the flat limb, 0 on VCL
+    e_1 = vcl_slope + ds * w
+    e_2 = -ds * w * (1 - w) / k
+    i_max = int(np.argmax(-e_2 / (1 + e_1 ** 2) ** 1.5))
+    log_mc = grid[i_max]
+    e_mc = (vcl_intercept + vcl_slope * log_mc
+            - ds * k * np.logaddexp(0, (x0 - log_mc) / k))
 
-    # Bisector slope = average of horizontal (0) and tangent slope
-    bisector_slope = tangent_slope / 2.0
-    bisector_intercept = e_mc - bisector_slope * log_mc
-
-    # Intersection of bisector with VCL
-    if abs(vcl_slope - bisector_slope) < 1e-12:
-        pc = 10 ** log_mc
-    else:
-        log_pc = (bisector_intercept - vcl_intercept) / (vcl_slope - bisector_slope)
-        pc = 10 ** log_pc
+    # Bisector of the tangent and the horizontal, and its crossing with VCL.
+    bisector_slope = e_1[i_max] / 2.0
+    log_pc = ((e_mc - bisector_slope * log_mc - vcl_intercept)
+              / (vcl_slope - bisector_slope))
+    pc = 10 ** log_pc
 
     return {
         "pc": float(pc),
@@ -222,18 +260,19 @@ def compression_index(
 
         - ``'terzaghi'`` : :math:`C_c = 0.009 \,(LL - 10)` — Terzaghi & Peck (1967).
         - ``'skempton'`` : :math:`C_c = 0.007 \,(LL - 7)` — remolded clays.
-        - ``'rendon'`` : :math:`C_c = 0.01 \, w_n` — Rendon-Herrero (1983).
+        - ``'rendon'`` : :math:`C_c = 0.141\,G_s^{1.2}\,[(1+e_0)/G_s]^{2.38}` — Rendon-Herrero (1983).
+        - ``'koppula'`` : :math:`C_c = 0.01 \, w_n` — Koppula (1981).
         - ``'nishida'`` : :math:`C_c = 1.15 \,(e_0 - 0.35)` — all clays.
-        - ``'nagaraj'`` : :math:`C_c = 0.2343 \,e_0 \, G_s` — Nagaraj & Murthy (1986).
+        - ``'nagaraj'`` : :math:`C_c = 0.2343 \,(LL/100) \, G_s` — Nagaraj & Murthy (1986).
         - ``'hough'`` : :math:`C_c = 0.29 \,(e_0 - 0.27)` — inorganic silty clays.
     LL : float, optional
-        Liquid limit (%). Required for ``terzaghi``, ``skempton``.
+        Liquid limit (%). Required for ``terzaghi``, ``skempton``, ``nagaraj``.
     e0 : float, optional
-        Initial void ratio. Required for ``nishida``, ``nagaraj``, ``hough``.
+        Initial void ratio. Required for ``nishida``, ``hough``, ``rendon``.
     wn : float, optional
-        Natural water content (%). Required for ``rendon``.
+        Natural water content (%). Required for ``koppula``.
     Gs : float, optional
-        Specific gravity. Required for ``nagaraj``.
+        Specific gravity. Required for ``nagaraj``, ``rendon``.
 
     Returns
     -------
@@ -261,17 +300,23 @@ def compression_index(
             raise ValueError("LL is required for Skempton correlation.")
         return 0.007 * (LL - 7)
     elif method == "rendon":
+        if e0 is None or Gs is None:
+            raise ValueError(
+                "e0 and Gs are required for Rendon-Herrero correlation. "
+                "Cc = 0.01 wn is method='koppula'.")
+        return 0.141 * Gs ** 1.2 * ((1 + e0) / Gs) ** 2.38
+    elif method == "koppula":
         if wn is None:
-            raise ValueError("wn is required for Rendon-Herrero correlation.")
+            raise ValueError("wn is required for Koppula correlation.")
         return 0.01 * wn
     elif method == "nishida":
         if e0 is None:
             raise ValueError("e0 is required for Nishida correlation.")
         return 1.15 * (e0 - 0.35)
     elif method == "nagaraj":
-        if e0 is None or Gs is None:
-            raise ValueError("e0 and Gs are required for Nagaraj correlation.")
-        return 0.2343 * e0 * Gs
+        if LL is None or Gs is None:
+            raise ValueError("LL and Gs are required for Nagaraj correlation.")
+        return 0.2343 * (LL / 100.0) * Gs
     elif method == "hough":
         if e0 is None:
             raise ValueError("e0 is required for Hough correlation.")
@@ -279,8 +324,89 @@ def compression_index(
     else:
         raise ValueError(
             f"Unknown method '{method}'. Choose from: terzaghi, skempton, "
-            "rendon, nishida, nagaraj, hough."
+            "rendon, koppula, nishida, nagaraj, hough."
         )
+
+
+def _log_time_fit(t: np.ndarray, d: np.ndarray):
+    """Casagrande's construction. Returns t50, d0 and d100."""
+    from scipy.interpolate import PchipInterpolator
+    from scipy.optimize import brentq
+    x = np.log10(t)
+    curve = PchipInterpolator(x, d)
+
+    # d100: tangent at the steepest part meets the line through the tail.
+    slopes = np.diff(d) / np.diff(x)
+    j = int(np.argmax(slopes))
+    for n in (3, 2):  # last three readings, or two if the third is too early
+        tail_slope, tail_0 = np.polyfit(x[-n:], d[-n:], 1)
+        if tail_slope <= 0.3 * slopes[j]:
+            break
+    else:
+        raise ValueError(
+            "The readings stop before the curve flattens on a log-time "
+            "plot, so d100 cannot be found. Use method='root'.")
+    x_100 = (d[j] - slopes[j] * x[j] - tail_0) / (tail_slope - slopes[j])
+    d_100 = tail_0 + tail_slope * x_100
+
+    # d0: early on, the deformation doubles when the time is four times as
+    # long. Average over all pairs in the first half of consolidation.
+    estimates = []
+    for i in range(j + 1):
+        d_4t = float(curve(x[i] + np.log10(4)))
+        zero = 2 * d[i] - d_4t
+        if d_4t - zero > 0.5 * (d_100 - zero):
+            break
+        estimates.append(zero)
+    if not estimates:
+        raise ValueError(
+            "The first reading is too late to find d0 by the log-time "
+            "method. Earlier readings are needed.")
+    d_0 = float(np.mean(estimates))
+
+    d_50 = 0.5 * (d_0 + d_100)
+    after = int(np.argmax(d >= d_50))
+    if after == 0:
+        raise ValueError("The first reading is later than t50.")
+    x_50 = brentq(lambda v: curve(v) - d_50, x[after - 1], x[after])
+    return 10 ** x_50, d_0, float(d_100)
+
+
+def _root_time_fit(t: np.ndarray, d: np.ndarray):
+    """Taylor's construction. Returns t90, d0 and d90."""
+    from scipy.interpolate import PchipInterpolator
+    from scipy.optimize import brentq
+    r = np.sqrt(t)
+    curve = PchipInterpolator(r, d)
+    d_0, d_100 = d[0], d[-1]
+    for _ in range(50):
+        # Straight early part: up to half of the consolidation.
+        early = d - d_0 <= 0.5 * (d_100 - d_0)
+        n = len(d) if early.all() else int(np.argmin(early))
+        if n < 2:
+            raise ValueError(
+                "Too few early readings for the straight part of the "
+                "root-time plot.")
+        slope, zero = np.polyfit(r[:n], d[:n], 1)
+
+        # The curve meets the line with 1.15 times larger abscissas at t90.
+        def gap(v):
+            return curve(v) - (zero + slope * v / 1.15)
+
+        below = np.flatnonzero(gap(r[n:]) <= 0)
+        if len(below) == 0:
+            raise ValueError(
+                "The readings stop before 90 % consolidation, so t90 "
+                "cannot be found.")
+        m = n + int(below[0])
+        r_90 = brentq(gap, r[m - 1], r[m]) if gap(r[m - 1]) > 0 else r[m - 1]
+        d_90 = float(curve(r_90))
+        new_100 = zero + (d_90 - zero) / 0.9
+        settled = np.isclose(zero, d_0) and np.isclose(new_100, d_100)
+        d_0, d_100 = zero, new_100
+        if settled:
+            break
+    return float(r_90 ** 2), float(d_0), d_90
 
 
 def cv(
@@ -300,6 +426,11 @@ def cv(
         c_v = \frac{T_{50} \cdot H_{dr}^2}{t_{50}}
         \qquad T_{50} = 0.197
 
+    :math:`d_{100}` is where the tangent at the steepest part meets the line
+    through the last two or three readings. :math:`d_0` follows from the early
+    readings at times *t* and 4 *t*. The readings must continue until the
+    curve flattens.
+
     **Root-time method** (Taylor):
 
     .. math::
@@ -307,10 +438,14 @@ def cv(
         c_v = \frac{T_{90} \cdot H_{dr}^2}{t_{90}}
         \qquad T_{90} = 0.848
 
+    :math:`t_{90}` is where the curve meets a line drawn from :math:`d_0`
+    with abscissas 1.15 times those of the straight early part.
+
     Parameters
     ----------
     time : array_like
-        Elapsed time (minutes).
+        Elapsed time (minutes). A reading at time 0 is not used: both
+        methods find the corrected zero from the curve.
     deformation : array_like
         Dial reading or settlement (mm). Increasing = more compression.
     method : {'log', 'root'}, default ``'log'``
@@ -324,7 +459,14 @@ def cv(
     dict
         ``'cv'`` : float — coefficient of consolidation (cm²/min).
         ``'t50'`` or ``'t90'`` : float — time for 50% or 90% consolidation.
+        ``'d0'`` : float — corrected zero reading.
+        ``'d100'`` (log) or ``'d90'`` (root) : float.
         ``'method'`` : str.
+
+    Raises
+    ------
+    ValueError
+        If the readings do not allow the construction.
 
     References
     ----------
@@ -349,57 +491,37 @@ def cv(
     if len(t) < 5:
         raise ValueError("Need at least 5 data points.")
     check_positive(H_dr, "H_dr")
+    check_non_negative(t, "time")
 
     idx = np.argsort(t)
+    idx = idx[t[idx] > 0]
     t = t[idx]
     d = d[idx]
+    if len(t) < 5:
+        raise ValueError("Need at least 5 data points after time 0.")
+    if np.any(np.diff(t) == 0):
+        raise ValueError("Each time may be given only once.")
+    if d[-1] <= d[0]:
+        raise ValueError(
+            "deformation must increase with time (more = more compression).")
 
     if method == "log":
-        d_max = np.max(d)
-        d_min = np.min(d)
-        # d100 = point where secondary compression starts (inflection)
-        # Approximate: last point where slope changes significantly
-        d_100 = d_max
-        # d0 = initial reading
-        d_0 = d_min
-        # d50 = halfway
-        d_50 = (d_0 + d_100) / 2.0
-
-        # Interpolate to find t50
-        from scipy.interpolate import interp1d
-        try:
-            f = interp1d(d, t, kind="linear", fill_value="extrapolate")
-            t_50 = float(f(d_50))
-        except Exception:
-            t_50 = float(t[len(t) // 2])
-
-        T_50 = 0.197
-        cv_val = T_50 * H_dr ** 2 / t_50
-
+        t_50, d_0, d_100 = _log_time_fit(t, d)
         return {
-            "cv": float(cv_val),
+            "cv": float(0.197 * H_dr ** 2 / t_50),
             "t50": float(t_50),
+            "d0": d_0,
+            "d100": d_100,
             "method": "log",
         }
 
     elif method == "root":
-        d_max = np.max(d)
-        d_min = np.min(d)
-        d_90 = d_min + 0.9 * (d_max - d_min)
-
-        from scipy.interpolate import interp1d
-        try:
-            f = interp1d(d, t, kind="linear", fill_value="extrapolate")
-            t_90 = float(f(d_90))
-        except Exception:
-            t_90 = float(t[int(0.9 * len(t))])
-
-        T_90 = 0.848
-        cv_val = T_90 * H_dr ** 2 / t_90
-
+        t_90, d_0, d_90 = _root_time_fit(t, d)
         return {
-            "cv": float(cv_val),
-            "t90": float(t_90),
+            "cv": float(0.848 * H_dr ** 2 / t_90),
+            "t90": t_90,
+            "d0": d_0,
+            "d90": d_90,
             "method": "root",
         }
 
@@ -433,7 +555,8 @@ def oedometer_plot(
     Returns
     -------
     dict
-        ``'Cc'``, ``'Cr'``, ``'pc'`` (if show_pc), ``'ax'``.
+        ``'Cc'``, ``'Cr'``, ``'pc'`` (if show_pc and the curve has a
+        clear bend), ``'ax'``.
 
     Examples
     --------
@@ -447,15 +570,13 @@ def oedometer_plot(
     e = np.asarray(void_ratio, dtype=float)
 
     oed = oedometer(s, e)
-    s_sorted = oed["stress"]
-    e_sorted = oed["void_ratio"]
 
     if ax is None:
         fig, ax = plt.subplots(figsize=(9, 6))
     else:
         fig = ax.get_figure()
 
-    ax.plot(s_sorted, e_sorted, "bo-", markersize=6, linewidth=1.5, label="Test data")
+    ax.plot(s, e, "bo-", markersize=6, linewidth=1.5, label="Test data")
     ax.set_xscale("log")
     ax.set_xlabel("Effective Stress σ' (kPa)", fontweight="bold")
     ax.set_ylabel("Void Ratio e", fontweight="bold")
@@ -482,7 +603,7 @@ def oedometer_plot(
                        label=f"$p_c$ = {pc:.0f} kPa")
             info_lines.append(f"$p_c$ = {pc:.0f} kPa")
             result["pc"] = pc
-        except Exception:
+        except ValueError:  # no clear bend: leave pc out
             pass
 
     ax.text(0.97, 0.97, "\n".join(info_lines), transform=ax.transAxes,
@@ -551,7 +672,7 @@ def cv_plot(
     t_sorted = t[idx]
     d_sorted = d[idx]
 
-    if method == "log":
+    if result["method"] == "log":
         ax.plot(t_sorted, d_sorted, "bo-", markersize=5, linewidth=1.2)
         ax.set_xscale("log")
         ax.set_xlabel("Time (min) — log scale", fontweight="bold")
@@ -566,7 +687,7 @@ def cv_plot(
                    label=f"$t_{{90}}$ = {t_mark:.2f} min")
 
     ax.set_ylabel("Deformation (mm)", fontweight="bold")
-    ax.set_title(f"Consolidation — {'Log-Time' if method == 'log' else 'Root-Time'} Method",
+    ax.set_title(f"Consolidation — {'Log-Time' if result['method'] == 'log' else 'Root-Time'} Method",
                  fontweight="bold")
     ax.grid(True, alpha=0.3)
     ax.legend()

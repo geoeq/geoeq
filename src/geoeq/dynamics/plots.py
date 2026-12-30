@@ -13,7 +13,9 @@ from typing import Sequence
 import numpy as np
 
 from geoeq.dynamics.modulus import modulus_reduction, damping_ratio
-from geoeq.dynamics.liquefaction import liquefaction_crr
+from geoeq.dynamics.liquefaction import (
+    liquefaction_crr, magnitude_scaling_factor,
+)
 
 
 # -----------------------------------------------------------------
@@ -59,8 +61,10 @@ def gmax_curves_plot(
     ax2.set_ylabel(r"Damping ratio $D$ (\%), dashed")
     ax1.set_ylim(0, 1.05)
     ax2.set_ylim(0, 30)
+    source = ("Darendeli (2001)" if method.lower() == "darendeli"
+              else "Vucetic & Dobry (1991)")
     ax1.set_title(
-        f"Modulus reduction + damping — Darendeli (2001), "
+        f"Modulus reduction + damping — {source}, "
         f"$\\sigma'_m={sigma_m_eff}$ kPa, OCR$={OCR}$")
     ax1.grid(True, which="both", alpha=0.3)
     ax1.legend(loc="center left", fontsize=9)
@@ -78,9 +82,12 @@ def liquefaction_chart(
     data_FS: Sequence[float] = None,
     Mw: float = 7.5,
     methods=("youd_2001", "idriss_boulanger_2008"),
-    ax=None, save_as: str = None,
+    ax=None, save_as: str = None, MSF_method: str = "idriss_1999",
 ):
     """Liquefaction-triggering chart: CRR curve(s) plus optional CSR data.
+
+    A point above a curve (CSR > CRR) is expected to liquefy; that side of
+    the first curve is shaded.
 
     Parameters
     ----------
@@ -89,8 +96,14 @@ def liquefaction_chart(
     data_FS : sequence, optional
         Per-point factor of safety; if given, points are coloured
         red (FS < 1) / green (FS >= 1).
+    Mw : float
+        Moment magnitude. The curves are CRR at Mw 7.5 times the magnitude
+        scaling factor, so plot the CSR of the earthquake itself.
     methods : sequence of str
         CRR curves to draw. Default both Youd-2001 and IB-2008.
+    MSF_method : str
+        Method for ``magnitude_scaling_factor``. The default is the one
+        ``liquefaction_fos`` uses.
 
     Returns
     -------
@@ -106,19 +119,20 @@ def liquefaction_chart(
     colours = {"youd_2001": "#1f3a93",
                "idriss_boulanger_2008": "#c0392b"}
     labels = {"youd_2001": "NCEER (Youd et al. 2001)",
-              "idriss_boulanger_2008": "Idriss \\& Boulanger (2008)"}
-    for m in methods:
-        crr = []
-        for N in N_arr:
-            res = liquefaction_crr(N160cs=N, method=m)
-            crr.append(res["CRR"])
+              "idriss_boulanger_2008": "Idriss & Boulanger (2008)"}
+    MSF = magnitude_scaling_factor(Mw, method=MSF_method)
+    y_top = 0.6
+    if data_CSR is not None:
+        y_top = max(y_top, 1.1 * float(np.max(data_CSR)))
+    for j, m in enumerate(methods):
+        crr = [MSF * liquefaction_crr(N160cs=N, method=m)["CRR"]
+               for N in N_arr]
+        if j == 0:
+            ax.fill_between(N_arr, crr, np.maximum(crr, y_top),
+                            color="#c0392b", alpha=0.08,
+                            label="Liquefaction zone")
         ax.plot(N_arr, crr, color=colours.get(m, "k"),
                 linewidth=2.0, label=labels.get(m, m))
-
-    # Shaded liquefaction zone
-    ax.fill_between(N_arr, 0, [liquefaction_crr(N160cs=n, method="youd_2001")["CRR"]
-                                for n in N_arr],
-                    color="#c0392b", alpha=0.08, label="Liquefaction zone")
 
     # Field data overlay
     if data_N is not None and data_CSR is not None:
@@ -130,9 +144,9 @@ def liquefaction_chart(
                     edgecolors="black", linewidths=0.8, zorder=5)
 
     ax.set_xlim(0, 30)
-    ax.set_ylim(0, 0.6)
+    ax.set_ylim(0, y_top)
     ax.set_xlabel(r"Corrected SPT blow count $(N_1)_{60,cs}$")
-    ax.set_ylabel(r"CSR or CRR$_{7.5}$")
+    ax.set_ylabel("CSR or CRR")
     ax.set_title(f"Liquefaction triggering chart ($M_w = {Mw}$)")
     ax.grid(alpha=0.3)
     ax.legend(loc="upper left", fontsize=9)

@@ -57,10 +57,10 @@ class TestSptN160:
         expected = 20 * CN
         assert spt_n160(20, sigma_v=100, method="peck") == pytest.approx(expected, rel=1e-2)
 
-    def test_cn_capped_at_2(self):
-        # Very low stress → CN would be > 2
-        result = spt_n160(10, sigma_v=10)
-        assert result == pytest.approx(20.0, rel=1e-2)  # 10 * 2.0 (capped)
+    def test_cn_capped(self):
+        # Very low stress → CN would be 3.2
+        assert spt_n160(10, sigma_v=10) == pytest.approx(17.0)
+        assert spt_n160(10, sigma_v=10, cn_max=2.0) == pytest.approx(20.0)
 
     def test_invalid_method(self):
         with pytest.raises(ValueError):
@@ -92,12 +92,12 @@ class TestSptN160cs:
 
 class TestSptFrictionAngle:
     def test_hatanaka_n20(self):
-        # phi = sqrt(20*20) + 20 = 20 + 20 = 40
-        assert spt_friction_angle(20, method="hatanaka") == pytest.approx(40.0, rel=1e-2)
+        # phi = sqrt(15.4*20) + 20 = 17.55 + 20
+        assert spt_friction_angle(20, method="hatanaka") == pytest.approx(37.55, abs=0.01)
 
     def test_hatanaka_n5(self):
-        # phi = sqrt(100) + 20 = 10 + 20 = 30
-        assert spt_friction_angle(5, method="hatanaka") == pytest.approx(30.0, rel=1e-2)
+        # phi = sqrt(77) + 20 = 8.77 + 20
+        assert spt_friction_angle(5, method="hatanaka") == pytest.approx(28.77, abs=0.01)
 
     def test_peck_method(self):
         result = spt_friction_angle(15, method="peck")
@@ -118,13 +118,13 @@ class TestSptSu:
         expected = 29.0 * 10**0.72
         assert spt_su(10, method="hara") == pytest.approx(expected, rel=1e-2)
 
-    def test_stroud_default(self):
-        # default PI=None → f1=5.0
-        assert spt_su(10, method="stroud") == pytest.approx(50.0, rel=1e-2)
+    def test_stroud_needs_PI(self):
+        with pytest.raises(ValueError, match="PI"):
+            spt_su(10, method="stroud")
 
     def test_stroud_high_PI(self):
-        # PI=50 → f1=6.0
-        assert spt_su(10, method="stroud", PI=50) == pytest.approx(60.0, rel=1e-2)
+        # PI=50 → f1=4.4
+        assert spt_su(10, method="stroud", PI=50) == pytest.approx(44.0, rel=1e-2)
 
     def test_invalid_method(self):
         with pytest.raises(ValueError):

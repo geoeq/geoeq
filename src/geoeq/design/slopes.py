@@ -3,7 +3,7 @@ Slope stability.
 
 * Infinite slope (with or without seepage parallel to the slope).
 * Culmann's planar-failure for slopes of finite height.
-* Taylor's stability number (1937) -- closed-form for phi=0 clays.
+* Taylor's stability number (1937) -- interpolated from his table.
 * Bishop's simplified method (1955) -- circular failure, iterative.
 
 References
@@ -132,6 +132,35 @@ def culmann(c: float, phi: float, gamma: float, beta: float) -> dict:
 # -----------------------------------------------------------------
 # 3. Taylor's stability number (1937) -- circular failure
 # -----------------------------------------------------------------
+# Stability number m = c / (gamma * H_cr) as (slope angles, m) for each
+# friction angle. Rows 0-25 are Taylor's values; row 30 is computed with the
+# log-spiral toe mechanism, which reproduces the other rows.
+#   phi = 0: m = 0.181 below 53 deg (deep base failure, no firm stratum).
+#   m = 0 at beta = phi, where no cohesion is needed.
+_TAYLOR_M = {
+    0:  ((15, 53, 60, 75, 90), (0.181, 0.181, 0.191, 0.219, 0.261)),
+    5:  ((15, 30, 45, 60, 75, 90),
+         (0.070, 0.110, 0.136, 0.162, 0.195, 0.239)),
+    10: ((15, 30, 45, 60, 75, 90),
+         (0.023, 0.075, 0.108, 0.138, 0.173, 0.218)),
+    15: ((15, 30, 45, 60, 75, 90),
+         (0.000, 0.046, 0.083, 0.116, 0.152, 0.199)),
+    20: ((20, 30, 45, 60, 75, 90),
+         (0.000, 0.025, 0.062, 0.097, 0.134, 0.182)),
+    25: ((25, 30, 45, 60, 75, 90),
+         (0.000, 0.009, 0.044, 0.079, 0.117, 0.166)),
+    30: ((30, 45, 60, 75, 90),
+         (0.000, 0.028, 0.062, 0.100, 0.149)),
+}
+
+
+def _taylor_m(phi: float, beta: float) -> float:
+    """Taylor's m by linear interpolation in beta, then in phi."""
+    phis = sorted(_TAYLOR_M)
+    row = [np.interp(beta, *_TAYLOR_M[p]) for p in phis]
+    return float(np.interp(phi, phis, row))
+
+
 def taylor_stability(phi: float, c: float, gamma: float, H: float,
                      beta: float) -> dict:
     """Factor of safety by Taylor's stability number m.
@@ -139,7 +168,17 @@ def taylor_stability(phi: float, c: float, gamma: float, H: float,
         m = c / (gamma * H_cr)         (Taylor 1937)
         FS = c / (m * gamma * H)
 
-    Uses Taylor's chart (interpolated table for phi=0..25, beta=15..90).
+    m is interpolated from Taylor's table for phi = 0..30 and
+    beta = 15..90 degrees. For phi = 0 no firm layer is assumed near the
+    toe, so m = 0.181 for slopes flatter than 53 degrees.
+
+    Notes
+    -----
+    FS is the factor on *cohesion*, with friction fully mobilised. For
+    phi = 0 this is the usual factor of safety. For phi > 0 it is larger
+    than the factor on total shear strength.
+
+    If beta <= phi, m = 0 and FS is infinite: friction alone holds the slope.
 
     Reference
     ---------
@@ -151,16 +190,8 @@ def taylor_stability(phi: float, c: float, gamma: float, H: float,
     check_positive(H, "H")
     check_range(beta, "beta", 15, 90)
 
-    # Taylor's stability number m for phi=0 (Das Fig 13.10b approximation):
-    # For phi=0: m depends on beta and depth factor D=H'/H.
-    # For phi > 0: m decreases. Simplified curve-fit (Das Table 13.1):
-    # The standard "toe circle" chart for phi = 0..25, beta = 15..90 is hard
-    # to reproduce closed-form; use a Janbu-style empirical fit:
-    #   m approx = 0.181 - 0.0028 phi - 0.0006 beta + 0.000007 phi * beta
-    # This matches Taylor's chart to ~0.01 in the practical range.
-    m = max(0.01,
-            0.181 - 0.0028 * phi - 0.0006 * beta + 7e-6 * phi * beta)
-    FS = c / (m * gamma * H)
+    m = _taylor_m(phi, beta) if beta > phi else 0.0
+    FS = c / (m * gamma * H) if m > 0 else float("inf")
     return {"m": float(m), "FS": float(FS), "method": "taylor"}
 
 

@@ -23,6 +23,13 @@ def dynamic_viscosity_water(T_celsius: float) -> float:
     # Actually most textbooks use tabulated K values.
     # We will use the direct formula for D.
 
+# Temperature correction of a 152H reading (ASTM D422 table as given in
+# textbooks): added to the reading, zero at 20 C.
+_CT_TEMP = np.arange(15, 31)
+_CT = np.array([-1.10, -0.90, -0.70, -0.50, -0.30, 0.00, 0.20, 0.40, 0.70,
+                1.00, 1.30, 1.65, 2.00, 2.50, 3.05, 3.80])
+
+
 def hydro_ana(
     reading: List[float], 
     time: List[float], 
@@ -39,26 +46,31 @@ def hydro_ana(
     Args:
         reading: List of raw hydrometer readings (top of meniscus).
         time: Elapsed time from start (minutes).
-        T: Temperature of suspension (Celsius).
+        T: Temperature of suspension (Celsius), 15 to 30.
         Gs: Specific gravity of soil solids.
         Ws: Initial dry mass of soil used (g).
-        Cz: Zero correction (dispersant correction).
+        Cz: Zero correction (dispersant correction): the reading in the
+            control cylinder at 20 C. The temperature correction is added
+            separately.
         model: '152H' is default.
         
     Returns:
-        Dict with 'diameter' (mm) and 'percent_finer' (%) arrays.
+        Dict with 'diameter' (mm) and 'percent_finer' (%) arrays. The
+        percentages are of the soil in the hydrometer; process_combined_data
+        converts them to the whole sample.
     """
-    r = np.array(reading)
-    t = np.array(time)
-    temp = np.array(T) if isinstance(T, list) else np.full_like(r, T)
+    r = np.array(reading, dtype=float)
+    t = np.array(time, dtype=float)
+    temp = np.array(np.broadcast_to(np.asarray(T, dtype=float), r.shape))
+    if np.any((temp < _CT_TEMP[0]) | (temp > _CT_TEMP[-1])):
+        raise ValueError("T must be between 15 and 30 Celsius.")
     
     if len(r) != len(t):
         raise ValueError("reading and time must have same length.")
     
     # 1. Corrected reading for Percent Finer (Rc)
     # Rc = R_actual - Cz + CT (temperature correction)
-    # CT is approx 0.0 at 20C, and adds ~0.2 per degree C above 20.
-    CT = (temp - 20.0) * 0.2 
+    CT = np.interp(temp, _CT_TEMP, _CT)
     Rc = r - Cz + CT
     
     # 2. Correction factor 'a' for Gs != 2.65

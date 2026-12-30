@@ -7,8 +7,8 @@ from geoeq.site.field_cbr import dcp_cbr, field_cbr_test
 
 class TestDcpCbr:
     def test_webster(self):
-        # CBR = 10^(1.12 - 0.39*log10(10)) = 10^(1.12-0.39) = 10^0.73
-        expected = 10**(1.12 - 0.39 * np.log10(10))
+        # log10(CBR) = 2.465 - 1.12*log10(10) = 1.345
+        expected = 10**1.345
         assert dcp_cbr(10, method="webster") == pytest.approx(expected, rel=1e-3)
 
     def test_trl(self):
@@ -42,8 +42,11 @@ class TestFieldCbrTest:
         load = [0, 0.5, 1.2, 2.5, 4.0, 6.5, 9.0, 13.0, 16.0, 18.0]
         res = field_cbr_test(pen, load)
         assert res["CBR"] > 0
-        assert res["CBR_2_54"] == pytest.approx(4.0 / 13.24 * 100, rel=1e-2)
-        assert res["CBR_5_08"] == pytest.approx(9.0 / 19.96 * 100, rel=1e-2)
+        # Steepest part 1.91-2.54 mm: zero at 1.91 - 2.5/(1.5/0.63) = 0.86 mm,
+        # so the loads are read at 3.40 and 5.94 mm.
+        assert res["zero_offset"] == pytest.approx(0.86, abs=0.001)
+        assert res["CBR_2_54"] == pytest.approx(5.693 / 13.345 * 100, rel=1e-3)
+        assert res["CBR_5_08"] == pytest.approx(10.354 / 20.017 * 100, rel=1e-3)
 
     def test_governing_cbr(self):
         pen = [0, 0.64, 1.27, 1.91, 2.54, 3.81, 5.08, 7.62, 10.16, 12.70]

@@ -25,7 +25,9 @@ soil) which is enough to compute stresses if nothing else is supplied.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Optional
+from typing import ClassVar, Optional
+
+from geoeq.core.constants import GAMMA_WATER
 
 
 @dataclass
@@ -56,15 +58,20 @@ class Soil:
     Su: Optional[float] = None
     description: str = ""
 
+    # What geoeq.us.Soil changes.
+    units: ClassVar[str] = "SI"
+    _gamma_w: ClassVar[float] = GAMMA_WATER
+    _sat_increment: ClassVar[float] = 1.5
+
     def __post_init__(self) -> None:
         # Default gamma_sat: estimate from gamma if not given (assumes saturation).
         if self.gamma_sat is None:
-            self.gamma_sat = self.gamma + 1.5  # crude default; user should override
+            # Crude default; user should override.
+            self.gamma_sat = self.gamma + self._sat_increment
 
     def gamma_effective(self) -> float:
         """Submerged (buoyant) unit weight gamma' = gamma_sat - gamma_w."""
-        from geoeq.core.constants import GAMMA_WATER
-        return float(self.gamma_sat) - GAMMA_WATER
+        return float(self.gamma_sat) - self._gamma_w
 
     def __repr__(self) -> str:  # pragma: no cover -- cosmetic
         return (f"Soil({self.name!r}, gamma={self.gamma}, "

@@ -10,7 +10,7 @@ pumping_test_confined
 pumping_test_unconfined
     Thiem equation for unconfined (phreatic) aquifer.
 lefranc_test
-    Lefranc permeability test (constant/falling head in borehole).
+    Lefranc permeability test (constant head in borehole).
 
 References
 ----------
@@ -81,7 +81,7 @@ def slug_test(
     >>> from geoeq.site.field_perm import slug_test
     >>> k = slug_test(r=0.025, R=0.05, Le=1.5, T0=300)
     >>> f'{k:.2e}'
-    '3.05e-07'
+    '2.36e-06'
     """
     check_positive(r, "r")
     check_positive(R, "R")
@@ -234,36 +234,39 @@ def lefranc_test(
     Q: float,
     H: float,
     D: float,
+    L: float,
     method: str = "constant_head",
 ) -> float:
     r"""
     Lefranc permeability test — in-situ hydraulic conductivity.
 
-    For a **constant-head** test in a borehole with an open-ended
-    cylindrical cavity of diameter D and length H:
+    For a **constant-head** test in a cylindrical cavity of diameter D and
+    length L, deep inside the soil:
 
     .. math::
 
-        k = \frac{Q}{F \, H_w}
+        k = \frac{Q}{F \, H}
+        \qquad
+        F = \frac{2\,\pi\,L}
+                 {\ln\left(L/D + \sqrt{1 + (L/D)^2}\right)}
 
-    where :math:`H_w` is the constant head difference and F is a
-    shape factor.  For a cylindrical cavity with L/D > 4:
-
-    .. math::
-
-        F = \frac{2\,\pi\,H}{\ln(2\,H / D)}
+    where H is the applied head and F the shape factor. F tends to
+    :math:`2\pi L / \ln(2L/D)` for a long cavity.
 
     Parameters
     ----------
     Q : float
-        Flow rate (m³/s).
+        Steady flow rate (m³/s).
     H : float
-        Head difference (m) — for constant-head test, this is the
-        applied head; flow rate must correspond.
+        Applied head: the difference between the water level in the
+        borehole and the groundwater level (m).
     D : float
-        Borehole diameter (m).
+        Cavity diameter (m).
+    L : float
+        Length of the open (uncased or screened) cavity (m). This is not
+        the head.
     method : str, default ``'constant_head'``
-        Currently ``'constant_head'`` is implemented.
+        Only ``'constant_head'`` is implemented; others raise ValueError.
 
     Returns
     -------
@@ -273,7 +276,8 @@ def lefranc_test(
     Notes
     -----
     * The Lefranc test is common in European practice (NF P 94-132).
-    * The shape factor assumes L/D > 4 for the simplified formula.
+    * The shape factor assumes L > D and no boundary (water table,
+      impervious layer) close to the cavity.
 
     References
     ----------
@@ -282,15 +286,17 @@ def lefranc_test(
     Examples
     --------
     >>> from geoeq.site.field_perm import lefranc_test
-    >>> k = lefranc_test(Q=1e-5, H=2.0, D=0.076)
+    >>> k = lefranc_test(Q=1e-5, H=2.0, D=0.076, L=0.5)
     >>> f'{k:.2e}'
-    '2.78e-06'
+    '4.11e-06'
     """
     check_positive(Q, "Q")
     check_positive(H, "H")
     check_positive(D, "D")
+    check_positive(L, "L")
+    if method.lower() != "constant_head":
+        raise ValueError(
+            f"method must be 'constant_head', got {method!r}.")
 
-    # Shape factor for cylindrical cavity, L=H, diameter D
-    F = 2.0 * np.pi * H / np.log(2.0 * H / D)
-    k = Q / (F * H)
-    return float(k)
+    F = 2.0 * np.pi * L / np.arcsinh(L / D)
+    return float(Q / (F * H))

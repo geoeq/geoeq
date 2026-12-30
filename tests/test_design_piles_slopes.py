@@ -19,9 +19,9 @@ def test_end_bearing_clay():
 
 
 def test_end_bearing_sand_meyerhof():
-    # phi=30, sigma'_v=100 -> N_q* ~ 18.4 -> q_p ~ 1840
+    # Nq* = 56.7; the limit 0.5 * 100 * 56.7 * tan(30) = 1637 governs
     res = pile_end_bearing(phi=30, sigma_v_eff=100, method="meyerhof")
-    assert 1500 < res["q_p"] < 2500
+    assert res["q_p"] == pytest.approx(1636.8, abs=0.1)
 
 
 def test_end_bearing_validation():
@@ -32,15 +32,15 @@ def test_end_bearing_validation():
 # --- skin friction ------------------------------------------------
 
 def test_alpha_method_soft_clay():
-    # Su=20 (very soft) -> alpha=1.0 -> f_s = 20
-    res = pile_skin_friction(Su=20, method="alpha")
+    # Su/sigma'_v = 0.2: 0.5 / sqrt(0.2) = 1.12, limited to 1.0
+    res = pile_skin_friction(Su=20, sigma_v_eff=100, method="alpha")
     assert res["f_s"] == pytest.approx(20.0)
     assert res["alpha"] == pytest.approx(1.0)
 
 
 def test_alpha_method_stiff_clay():
-    # Su=200 (stiff) -> alpha ~ 0.35
-    res = pile_skin_friction(Su=200, method="alpha")
+    # Su/sigma'_v = 2: alpha = 0.5 / 2^0.25 = 0.42
+    res = pile_skin_friction(Su=200, sigma_v_eff=100, method="alpha")
     assert res["alpha"] < 0.5
     assert res["f_s"] < 100
 
@@ -53,9 +53,9 @@ def test_beta_method_sand():
 
 
 def test_lambda_method():
-    res = pile_skin_friction(Su=50, sigma_v_eff=100, method="lambda")
-    # f_s = 0.3 * (100 + 100) = 60
-    assert res["f_s"] == pytest.approx(60.0)
+    res = pile_skin_friction(Su=50, sigma_v_eff=100, method="lambda", L=20)
+    # f_s = 0.173 * (100 + 100) = 34.6
+    assert res["f_s"] == pytest.approx(34.6)
 
 
 # --- total capacity -----------------------------------------------
@@ -103,7 +103,7 @@ def test_group_efficiency_feld():
 def test_pile_settlement_components():
     res = pile_settlement(
         Q_w=400, Q_p=200, Q_s=200,
-        D=0.3, L=10, Es=20000, Ep=25e6)
+        D=0.3, L=10, Es=20000, Ep=25e6, qp_ult=6000, Cp=0.03)
     assert res["s_total"] > 0
     for k in ("s1_elastic", "s2_tip", "s3_shaft"):
         assert res[k] >= 0

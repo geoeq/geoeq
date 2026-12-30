@@ -32,6 +32,33 @@ def _scalar_or_array(result, *inputs):
     return np.asarray(result)
 
 
+def _strength_line(x: np.ndarray, y: np.ndarray) -> Tuple[float, float]:
+    """Least-squares line y = intercept + slope * x of a failure envelope.
+
+    A negative intercept would mean negative cohesion, so the line is then
+    fitted again through the origin.
+    """
+    slope, intercept = np.polyfit(x, y, 1)
+    if slope < 0:
+        raise ValueError(
+            "The strength falls as the normal stress rises, which gives a "
+            "negative friction angle. Check the data.")
+    if intercept < 0:
+        slope, intercept = np.dot(x, y) / np.dot(x, x), 0.0
+    return float(slope), float(intercept)
+
+
+def _mohr_envelope(s1: np.ndarray, s3: np.ndarray) -> Tuple[float, float]:
+    """Cohesion (kPa) and friction angle (deg) from circles at failure.
+
+    Fits q = c cos(phi) + p sin(phi), with p and q the centres and radii.
+    """
+    slope, a = _strength_line((s1 + s3) / 2.0, (s1 - s3) / 2.0)
+    phi = np.arcsin(min(slope, 1.0))
+    c = a / np.cos(phi) if a > 0 else 0.0
+    return float(c), float(np.degrees(phi))
+
+
 def direct_shear(
     normal_stress: Union[List[float], np.ndarray],
     shear_stress: Union[List[float], np.ndarray],
@@ -45,6 +72,9 @@ def direct_shear(
     .. math::
 
         \tau_f = c' + \sigma' \tan\phi'  \qquad \text{[Das Eq.\,8.3]}
+
+    If the best line has a negative cohesion, it is fitted again through the
+    origin (c = 0). A falling line raises ``ValueError``.
 
     Parameters
     ----------
@@ -68,7 +98,7 @@ def direct_shear(
     >>> round(res['phi'], 1)
     25.6
     >>> round(res['c'], 1)
-    13.3
+    14.0
     """
     sigma = np.asarray(normal_stress, dtype=float)
     tau = np.asarray(shear_stress, dtype=float)
@@ -82,18 +112,16 @@ def direct_shear(
     for t in tau:
         check_non_negative(t, "shear_stress")
 
-    coeffs = np.polyfit(sigma, tau, 1)
-    tan_phi = coeffs[0]
-    c = coeffs[1]
+    tan_phi, c = _strength_line(sigma, tau)
 
     phi_deg = float(np.degrees(np.arctan(tan_phi)))
 
-    ss_res = np.sum((tau - np.polyval(coeffs, sigma)) ** 2)
+    ss_res = np.sum((tau - c - tan_phi * sigma) ** 2)
     ss_tot = np.sum((tau - np.mean(tau)) ** 2)
     r_sq = 1.0 - ss_res / ss_tot if ss_tot > 0 else 1.0
 
     return {
-        "c": float(max(c, 0.0)),
+        "c": c,
         "phi": phi_deg,
         "r_squared": float(r_sq),
     }
@@ -113,7 +141,8 @@ def triaxial(
 
         \sigma_1 = \sigma_3 + \Delta\sigma_f
 
-    A Mohr–Coulomb envelope tangent to the circles yields *c* and *φ*.
+    A Mohr–Coulomb envelope tangent to the circles yields *c* and *φ*. If the
+    best one has a negative cohesion, it is fitted again with c = 0.
 
     For UU tests (*kind* = ``"UU"``), undrained shear strength is returned
     as :math:`S_u = \Delta\sigma_f / 2`.
@@ -149,7 +178,7 @@ def triaxial(
     >>> from geoeq.lab.shear import triaxial
     >>> res = triaxial([100, 200, 300], [220, 380, 540], kind='CD')
     >>> round(res['phi'], 1)
-    26.6
+    26.4
     """
     s3 = np.asarray(sigma3, dtype=float)
     ds = np.asarray(delta_sigma, dtype=float)
@@ -181,25 +210,10 @@ def triaxial(
             "sigma3": s3,
         }
 
-    # For CD/CU: fit Mohr–Coulomb from p-q space
-    # p = (σ₁ + σ₃)/2, q = (σ₁ - σ₃)/2
-    p = (s1 + s3) / 2.0
-    q = (s1 - s3) / 2.0
-
-    # q = a + p * tan(alpha), where sin(phi) = tan(alpha), c = a / cos(phi)
-    coeffs = np.polyfit(p, q, 1)
-    tan_alpha = coeffs[0]
-    a = coeffs[1]
-
-    sin_phi = tan_alpha
-    sin_phi = np.clip(sin_phi, -1.0, 1.0)
-    phi_rad = np.arcsin(sin_phi)
-    phi_deg = float(np.degrees(phi_rad))
-    cos_phi = np.cos(phi_rad)
-    c = float(a / cos_phi) if cos_phi > 1e-10 else float(a)
+    c, phi_deg = _mohr_envelope(s1, s3)
 
     return {
-        "c": max(c, 0.0),
+        "c": c,
         "phi": phi_deg,
         "sigma1": s1,
         "sigma3": s3,
@@ -314,7 +328,7 @@ def mohr_circle(
     >>> from geoeq.lab.shear import mohr_circle
     >>> res = mohr_circle([320, 580, 840], [100, 200, 300])
     >>> round(res['phi'], 1)
-    26.6
+    26.4
     """
     import matplotlib.pyplot as plt
 
@@ -347,18 +361,10 @@ def mohr_circle(
 
     c_val, phi_val = None, None
     if len(s1) >= 3:
-        p = (s1 + s3) / 2.0
-        q = (s1 - s3) / 2.0
-        coeffs = np.polyfit(p, q, 1)
-        sin_phi = np.clip(coeffs[0], -1.0, 1.0)
-        phi_rad = np.arcsin(sin_phi)
-        phi_val = float(np.degrees(phi_rad))
-        cos_phi = np.cos(phi_rad)
-        c_val = float(coeffs[1] / cos_phi) if cos_phi > 1e-10 else float(coeffs[1])
-        c_val = max(c_val, 0.0)
+        c_val, phi_val = _mohr_envelope(s1, s3)
 
         sigma_env = np.linspace(0, float(np.max(s1)) * 1.1, 200)
-        tau_env = c_val + sigma_env * np.tan(phi_rad)
+        tau_env = c_val + sigma_env * np.tan(np.radians(phi_val))
         ax.plot(sigma_env, tau_env, 'k--', linewidth=2,
                 label=f"Envelope: c={c_val:.1f} kPa, φ={phi_val:.1f}°")
 

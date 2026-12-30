@@ -78,7 +78,13 @@ def cpt_normalize(
     Returns
     -------
     dict
-        ``'Qt'``, ``'Fr'``, ``'Bq'``.
+        ``'Qt'``, ``'Fr'``, ``'Bq'``. In an array they are nan where qt does
+        not exceed σ_v0; :func:`cpt_sbt` gives such readings no zone.
+
+    Raises
+    ------
+    ValueError
+        If a single qt does not exceed σ_v0.
 
     References
     ----------
@@ -98,8 +104,13 @@ def cpt_normalize(
     u2_a = np.asarray(u2, dtype=float)
     u0_a = np.asarray(u0, dtype=float)
 
+    # A cone resistance at or below the overburden stress cannot be
+    # normalized: an error for one reading, nan in an array.
     net = qt_a - sv
-    net = np.maximum(net, 1.0)  # avoid division by zero
+    if np.ndim(net) == 0 and net <= 0:
+        raise ValueError(
+            "qt must exceed sigma_v; this reading cannot be normalized.")
+    net = np.where(net > 0, net, np.nan)
 
     Qt = net / sve
     Fr = (fs_a / net) * 100.0
@@ -143,7 +154,7 @@ def cpt_ic(
     --------
     >>> from geoeq.site.cpt import cpt_ic
     >>> round(cpt_ic(Qt=80, Fr=1.0), 2)
-    1.62
+    1.99
     """
     Qt_a = np.asarray(Qt, dtype=float)
     Fr_a = np.asarray(Fr, dtype=float)
@@ -183,6 +194,15 @@ def cpt_sbt(
         ``'zone'`` : int or list — Robertson zone number (2–7).
         ``'description'`` : str or list — soil type description.
 
+        In an array, a reading that cannot be classified (a gap, Qt of zero
+        or less, a negative Fr) has Ic nan, and None for the zone and the
+        description.
+
+    Raises
+    ------
+    ValueError
+        If a single reading cannot be classified.
+
     References
     ----------
     Robertson (2009), Table 1.
@@ -194,7 +214,14 @@ def cpt_sbt(
     >>> res['zone']
     6
     """
-    Ic_val = cpt_ic(Qt, Fr)
+    Qt_a, Fr_a = np.broadcast_arrays(np.asarray(Qt, dtype=float),
+                                     np.asarray(Fr, dtype=float))
+    valid = np.isfinite(Qt_a) & np.isfinite(Fr_a) & (Qt_a > 0) & (Fr_a >= 0)
+    if Qt_a.ndim == 0 and not valid:
+        raise ValueError(
+            f"Cannot classify Qt = {Qt}, Fr = {Fr}: Qt must be above 0 and "
+            "Fr must not be negative.")
+    Ic_val = cpt_ic(np.where(valid, Qt_a, np.nan), Fr_a)
 
     _ZONES = [
         (3.60, 2, "Organic soils — clay"),
@@ -206,6 +233,8 @@ def cpt_sbt(
     ]
 
     def _classify_one(ic):
+        if np.isnan(ic):
+            return None, None
         for threshold, zone, desc in _ZONES:
             if ic > threshold:
                 return zone, desc
@@ -253,7 +282,7 @@ def cpt_friction_angle(
     --------
     >>> from geoeq.site.cpt import cpt_friction_angle
     >>> round(cpt_friction_angle(5000, 60), 1)
-    35.1
+    39.7
     """
     qt_a = np.asarray(qt, dtype=float)
     sve = np.asarray(sigma_v_eff, dtype=float)
@@ -351,7 +380,7 @@ def cpt_dr(
     --------
     >>> from geoeq.site.cpt import cpt_dr
     >>> round(cpt_dr(10000, 100) * 100, 0)
-    55.0
+    67.0
     """
     qc_a = np.asarray(qc, dtype=float)
     sve = np.asarray(sigma_v_eff, dtype=float)
@@ -368,6 +397,7 @@ def cpt_modulus(
     sigma_v: Union[float, np.ndarray],
     Ic: Optional[Union[float, np.ndarray]] = None,
     alpha: Optional[float] = None,
+    sigma_v_eff: Optional[Union[float, np.ndarray]] = None,
 ) -> Union[float, np.ndarray]:
     r"""
     Estimate constrained modulus M from CPT.
@@ -378,7 +408,8 @@ def cpt_modulus(
 
     where α_M depends on Ic (Robertson, 2009):
 
-    - Ic > 2.2 (clays): α_M = Qt when Qt < 14, else α_M = 14
+    - Ic > 2.2 (clays): α_M = Qt when Qt < 14, else α_M = 14,
+      with Qt = (qt - σ_v0) / σ'_v0
     - Ic ≤ 2.2 (sands): α_M = 0.0188 × 10^(0.55 Ic + 1.68)
 
     Parameters
@@ -391,6 +422,9 @@ def cpt_modulus(
         Soil behaviour type index. If None, alpha must be provided.
     alpha : float, optional
         Direct multiplier override.
+    sigma_v_eff : float or array_like, optional
+        Effective vertical stress σ'_v0 (kPa). Required when any Ic > 2.2,
+        because Qt is normalised by the effective stress.
 
     Returns
     -------
@@ -415,9 +449,17 @@ def cpt_modulus(
         M = alpha * net
     elif Ic is not None:
         Ic_a = np.asarray(Ic, dtype=float)
+        if sigma_v_eff is not None:
+            sve = np.asarray(sigma_v_eff, dtype=float)
+            check_positive(sve, "sigma_v_eff")
+            Qt = net / sve
+        elif np.any(Ic_a > 2.2):
+            raise ValueError("sigma_v_eff is required when Ic > 2.2.")
+        else:
+            Qt = 0.0  # not used: every point is on the sand branch
         alpha_M = np.where(
             Ic_a > 2.2,
-            np.minimum(net / np.maximum(sv, 1.0), 14.0),
+            np.minimum(Qt, 14.0),
             0.0188 * 10 ** (0.55 * Ic_a + 1.68),
         )
         M = alpha_M * net
@@ -471,17 +513,18 @@ def cpt_sbt_plot(
     # Draw Ic contours
     Fr_grid = np.logspace(-1, 1, 300)
     for Ic_val, ls in [(1.31, "--"), (2.05, "--"), (2.60, "--"), (2.95, "--"), (3.60, "--")]:
-        Qt_contour = 10 ** (3.47 - np.sqrt(Ic_val ** 2 - (np.log10(Fr_grid) + 1.22) ** 2))
-        mask = np.isfinite(Qt_contour) & (Qt_contour > 0)
-        ax.plot(Fr_grid[mask], Qt_contour[mask], "k", ls=ls, alpha=0.4, linewidth=0.8)
+        root = Ic_val ** 2 - (np.log10(Fr_grid) + 1.22) ** 2
+        inside = root >= 0
+        Qt_contour = 10 ** (3.47 - np.sqrt(root[inside]))
+        ax.plot(Fr_grid[inside], Qt_contour, "k", ls=ls, alpha=0.4, linewidth=0.8)
 
     # Zone labels
     zone_labels = {
-        (0.5, 300): "7\nGravelly\nsand",
-        (0.7, 50): "6\nClean sand",
-        (1.5, 15): "5\nSand\nmixtures",
-        (3.0, 5): "4\nSilt\nmixtures",
-        (4.0, 2): "3\nClay",
+        (0.2, 400): "7\nGravelly\nsand",
+        (0.4, 90): "6\nClean sand",
+        (0.8, 30): "5\nSand\nmixtures",
+        (1.6, 12): "4\nSilt\nmixtures",
+        (3.0, 5): "3\nClay",
         (6.0, 1.5): "2\nOrganic",
     }
     for (fr_pos, qt_pos), label in zone_labels.items():

@@ -19,9 +19,47 @@ import numpy as np
 from geoeq.core.validation import check_positive, check_non_negative
 
 
-# Standard loads for crushed rock at 2.54 mm and 5.08 mm penetration (kN)
-_STANDARD_LOAD_2_54 = 13.24  # 1000 psi × area
-_STANDARD_LOAD_5_08 = 19.96  # 1500 psi × area
+# Standard stress of crushed rock at 2.54 and 5.08 mm penetration (kPa)
+_STANDARD_STRESS_2_54 = 6894.8   # 1000 psi
+_STANDARD_STRESS_5_08 = 10342.1  # 1500 psi
+
+
+def _cbr_values(penetration, load, area_mm2: float) -> Dict[str, float]:
+    """CBR from a load (kN) - penetration (mm) curve, for lab and field."""
+    p = np.asarray(penetration, dtype=float)
+    f = np.asarray(load, dtype=float)
+    if len(p) != len(f):
+        raise ValueError("penetration and load must have the same length.")
+    if len(p) < 3:
+        raise ValueError("Need at least 3 data points.")
+    if np.any(np.diff(p) <= 0):
+        raise ValueError("penetration must increase from reading to reading.")
+    check_positive(area_mm2, "area")
+
+    # Zero correction: a curve that starts concave upward is moved so that
+    # its steepest part, extended down, passes through the origin.
+    slope = np.diff(f) / np.diff(p)
+    slope = np.where(p[:-1] < 5.08, slope, -np.inf)
+    i = int(np.argmax(slope))
+    offset = 0.0
+    if i > 0 and slope[i] > 0:
+        offset = max(0.0, float(p[i] - f[i] / slope[i]))
+
+    if p[-1] < 2.54 + offset - 1e-9:
+        raise ValueError(
+            f"The readings end at {p[-1]:g} mm; 2.54 mm with the zero "
+            f"correction is at {2.54 + offset:.2f} mm.")
+    out = {}
+    for name, depth, stress in (
+            ("2_54", 2.54, _STANDARD_STRESS_2_54),
+            ("5_08", 5.08, _STANDARD_STRESS_5_08)):
+        reached = p[-1] >= depth + offset - 1e-9
+        F = float(np.interp(depth + offset, p, f)) if reached else np.nan
+        out["load_" + name] = F
+        out["CBR_" + name] = F / (stress * area_mm2 * 1e-6) * 100.0
+    out["CBR"] = float(np.nanmax([out["CBR_2_54"], out["CBR_5_08"]]))
+    out["zero_offset"] = offset
+    return out
 
 
 def cbr_test(
@@ -40,13 +78,20 @@ def cbr_test(
     penetration and :math:`P_{\text{standard}}` is the standard load
     for crushed rock at the same penetration.
 
+    The standard loads are 1000 and 1500 psi (6.9 and 10.3 MPa) times the
+    piston area: 13.34 and 20.01 kN for the standard piston.
+
+    A curve that starts concave upward is first corrected for the zero
+    point: its steepest part is extended down to the penetration axis, and
+    2.54 and 5.08 mm are measured from there (ASTM D1883).
+
     The CBR is reported as the **larger** of the values at 2.54 mm and
     5.08 mm penetration.
 
     Parameters
     ----------
     penetration : array_like
-        Piston penetration values (mm).
+        Piston penetration values (mm), increasing.
     load : array_like
         Corresponding load values (kN).
     area : float, default 19.35
@@ -60,6 +105,9 @@ def cbr_test(
         ``'CBR_5_08'`` : float — CBR at 5.08 mm penetration (%).
         ``'load_2_54'`` : float — test load at 2.54 mm (kN).
         ``'load_5_08'`` : float — test load at 5.08 mm (kN).
+        ``'zero_offset'`` : float — zero correction (mm), 0 if none.
+
+        The values at 5.08 mm are nan if the test stopped before.
 
     References
     ----------
@@ -71,37 +119,10 @@ def cbr_test(
     >>> pen = [0, 0.64, 1.27, 2.54, 3.81, 5.08, 7.62, 10.16, 12.70]
     >>> load = [0, 0.8, 1.9, 4.2, 6.1, 7.8, 10.5, 12.1, 13.2]
     >>> res = cbr_test(pen, load)
-    >>> res['CBR'] > 0
-    True
+    >>> round(res['CBR'], 1), round(res['zero_offset'], 2)
+    (40.1, 0.22)
     """
-    p = np.asarray(penetration, dtype=float)
-    f = np.asarray(load, dtype=float)
-
-    if len(p) != len(f):
-        raise ValueError("penetration and load must have the same length.")
-    if len(p) < 3:
-        raise ValueError("Need at least 3 data points.")
-
-    idx = np.argsort(p)
-    p = p[idx]
-    f = f[idx]
-
-    from scipy.interpolate import interp1d
-    interp = interp1d(p, f, kind="linear", fill_value="extrapolate")
-
-    load_2_54 = float(interp(2.54))
-    load_5_08 = float(interp(5.08))
-
-    cbr_2_54 = (load_2_54 / _STANDARD_LOAD_2_54) * 100.0
-    cbr_5_08 = (load_5_08 / _STANDARD_LOAD_5_08) * 100.0
-
-    return {
-        "CBR": max(cbr_2_54, cbr_5_08),
-        "CBR_2_54": cbr_2_54,
-        "CBR_5_08": cbr_5_08,
-        "load_2_54": load_2_54,
-        "load_5_08": load_5_08,
-    }
+    return _cbr_values(penetration, load, area * 100.0)
 
 
 def cbr_plot(
@@ -153,10 +174,13 @@ def cbr_plot(
     ax.plot(p[idx], f[idx], "bo-", markersize=6, linewidth=1.5, label="Test data")
 
     # Reference lines at 2.54 and 5.08 mm
-    for pen_val, load_val, cbr_val, label in [
-        (2.54, result["load_2_54"], result["CBR_2_54"], "2.54 mm"),
-        (5.08, result["load_5_08"], result["CBR_5_08"], "5.08 mm"),
+    offset = result["zero_offset"]
+    for pen_val, load_val, cbr_val in [
+        (2.54 + offset, result["load_2_54"], result["CBR_2_54"]),
+        (5.08 + offset, result["load_5_08"], result["CBR_5_08"]),
     ]:
+        if np.isnan(load_val):
+            continue
         ax.axvline(pen_val, color="red", linestyle="--", alpha=0.5)
         ax.plot(pen_val, load_val, "r*", markersize=12)
         ax.annotate(f"CBR={cbr_val:.1f}%",
@@ -166,8 +190,10 @@ def cbr_plot(
                     arrowprops=dict(arrowstyle="->", color="red", alpha=0.5))
 
     # Standard reference loads
-    ax.plot(2.54, _STANDARD_LOAD_2_54, "gs", markersize=8, label="Standard (2.54 mm)")
-    ax.plot(5.08, _STANDARD_LOAD_5_08, "g^", markersize=8, label="Standard (5.08 mm)")
+    ax.plot(2.54, _STANDARD_STRESS_2_54 * area * 1e-4, "gs", markersize=8,
+            label="Standard (2.54 mm)")
+    ax.plot(5.08, _STANDARD_STRESS_5_08 * area * 1e-4, "g^", markersize=8,
+            label="Standard (5.08 mm)")
 
     ax.set_xlabel("Penetration (mm)", fontweight="bold")
     ax.set_ylabel("Load (kN)", fontweight="bold")

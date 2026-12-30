@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "geoeq"
-version = "0.1.3"
+version = "0.2.0"
 description = "A clean, validated Python library for the complete onshore geotechnical workflow — lab tests, site investigation, design, dynamics, and data exchange."
 readme = "README.md"
 license = {text = "Apache-2.0"}
@@ -50,6 +50,7 @@ keywords = [
     "slug test",
     "pumping test",
     "site investigation",
+    "US customary units",
 ]
 classifiers = [
     "Development Status :: 4 - Beta",
@@ -104,5 +105,6 @@ where = ["src"]
 geoeq = ["py.typed"]
 
 [tool.pytest.ini_options]
-testpaths = ["tests"]
+testpaths = ["tests", "src/geoeq"]
 pythonpath = ["src"]
+addopts = "--doctest-modules"

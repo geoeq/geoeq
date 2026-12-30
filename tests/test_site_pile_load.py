@@ -71,8 +71,8 @@ class TestDeBeer:
 
 class TestHansen80:
     def test_basic(self):
-        Q = [100, 200, 400, 600, 800, 1000, 1200]
-        s = [0.5, 1.2, 3.0, 5.5, 9.0, 14.0, 21.0]
+        Q = [300, 500, 700, 800, 900, 960, 1000]
+        s = [0.5, 1.4, 3.4, 5.0, 8.0, 12.0, 20.0]
         res = hansen_80(Q, s)
         assert res["Qu_hansen"] > 0
         assert res["settlement_at_failure"] > 0
@@ -110,14 +110,16 @@ class TestCaseMethod:
 
 class TestHiley:
     def test_basic(self):
-        res = hiley(50, 1.5, 0.85, 0.010, 0.005)
-        # Qu = 50*1.5*0.85 / (0.010 + 0.005/2) = 63.75 / 0.0125 = 5100
-        assert res["Qu_hiley"] == pytest.approx(5100.0, rel=1e-3)
+        res = hiley(50, 1.5, 0.85, 0.010, 0.005, pile_weight=30,
+                    restitution=0.4)
+        # 50*1.5*0.85 / (0.010 + 0.005/2) = 5100, times
+        # (50 + 0.4^2 * 30) / (50 + 30) = 0.685
+        assert res["Qu_hiley"] == pytest.approx(3493.5, rel=1e-3)
         assert res["energy_input"] == pytest.approx(63.75, rel=1e-3)
 
     def test_zero_set_raises(self):
         with pytest.raises(ValueError):
-            hiley(50, 1.5, 0.85, 0.0, 0.005)
+            hiley(50, 1.5, 0.85, 0.0, 0.005, 30, 0.4)
 
 
 class TestDanishFormula:
@@ -144,12 +146,12 @@ class TestPileImpedance:
 
 
 class TestBetaIntegrity:
-    def test_intact(self):
-        res = beta_integrity(14.8, 15.0)
-        assert 0.95 <= res["beta"] <= 1.05
-        assert "Intact" in res["interpretation"]
+    def test_uniform(self):
+        res = beta_integrity(force_down=2000, force_up=0)
+        assert res["beta"] == pytest.approx(1.0)
+        assert res["interpretation"] == "Uniform"
 
-    def test_defect(self):
-        res = beta_integrity(12.0, 15.0)
-        assert res["beta"] < 0.95
-        assert "defect" in res["interpretation"].lower()
+    def test_ratings(self):
+        ratings = [beta_integrity(force_down=2000, force_up=u)["interpretation"]
+                   for u in (-100, -300, -1000)]
+        assert ratings == ["Slightly damaged", "Damaged", "Broken"]

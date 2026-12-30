@@ -23,6 +23,7 @@ ASTM D6951/D6951M (2018). Standard Test Method for Use of the Dynamic
 from typing import Dict, Union
 import numpy as np
 from geoeq.core.validation import check_positive
+from geoeq.lab.cbr import _cbr_values
 
 
 def dcp_cbr(
@@ -39,9 +40,9 @@ def dcp_cbr(
 
     .. math::
 
-        \log_{10}(\text{CBR}) = 1.12 - 0.39 \,\log_{10}(\text{DCPI})
+        \log_{10}(\text{CBR}) = 2.465 - 1.12 \,\log_{10}(\text{DCPI})
 
-    i.e.  :math:`\text{CBR} = 10^{1.12 - 0.39 \log(\text{DCPI})}`
+    i.e.  :math:`\text{CBR} = 292 / \text{DCPI}^{1.12}`
 
     **TRL (1993)** — Transport Research Laboratory:
 
@@ -75,7 +76,7 @@ def dcp_cbr(
     --------
     >>> from geoeq.site.field_cbr import dcp_cbr
     >>> round(dcp_cbr(dcpi=10, method='webster'), 1)
-    5.4
+    22.1
     >>> round(dcp_cbr(dcpi=10, method='trl'), 1)
     26.5
     """
@@ -84,7 +85,7 @@ def dcp_cbr(
     method_l = method.lower()
 
     if method_l == "webster":
-        cbr = 10 ** (1.12 - 0.39 * np.log10(d))
+        cbr = 10 ** (2.465 - 1.12 * np.log10(d))
     elif method_l == "trl":
         cbr = 10 ** (2.48 - 1.057 * np.log10(d))
     elif method_l == "kleyn":
@@ -115,15 +116,19 @@ def field_cbr_test(
         \text{CBR} = \frac{\text{Test load at standard penetration}}
                           {\text{Standard load}} \times 100
 
-    Standard reference loads (for 1935.5 mm² = 3 in² piston):
+    Standard reference loads (for 1935.5 mm² = 3 in² piston; in proportion
+    to ``area`` for another one):
 
-    - At 2.54 mm (0.1 in.): 13.24 kN
-    - At 5.08 mm (0.2 in.): 19.96 kN
+    - At 2.54 mm (0.1 in.): 13.34 kN (1000 psi)
+    - At 5.08 mm (0.2 in.): 20.02 kN (1500 psi)
+
+    A curve that starts concave upward gets the zero correction of
+    :func:`geoeq.lab.cbr.cbr_test`.
 
     Parameters
     ----------
     penetration : array_like
-        Penetration values (mm).
+        Penetration values (mm), increasing.
     load : array_like
         Corresponding loads (kN).
     area : float, default 1935.5
@@ -137,6 +142,9 @@ def field_cbr_test(
         ``'CBR_5_08'`` : float — CBR at 5.08 mm.
         ``'load_2_54'`` : float — Load at 2.54 mm (kN).
         ``'load_5_08'`` : float — Load at 5.08 mm (kN).
+        ``'zero_offset'`` : float — Zero correction (mm), 0 if none.
+
+        The values at 5.08 mm are nan if the test stopped before.
 
     References
     ----------
@@ -149,32 +157,7 @@ def field_cbr_test(
     >>> pen = [0, 0.64, 1.27, 1.91, 2.54, 3.81, 5.08, 7.62, 10.16, 12.70]
     >>> load = [0, 0.5, 1.2, 2.5, 4.0, 6.5, 9.0, 13.0, 16.0, 18.0]
     >>> res = field_cbr_test(pen, load)
-    >>> res['CBR'] > 0
-    True
+    >>> round(res['CBR'], 1), round(res['zero_offset'], 2)
+    (51.7, 0.86)
     """
-    pen = np.asarray(penetration, dtype=float)
-    ld = np.asarray(load, dtype=float)
-    if len(pen) != len(ld):
-        raise ValueError("penetration and load must have the same length.")
-    check_positive(area, "area")
-
-    # Standard reference loads (kN) for 1935.5 mm² piston
-    std_load_2_54 = 13.24
-    std_load_5_08 = 19.96
-
-    # Interpolate loads at standard penetrations
-    load_2_54 = float(np.interp(2.54, pen, ld))
-    load_5_08 = float(np.interp(5.08, pen, ld))
-
-    CBR_2_54 = (load_2_54 / std_load_2_54) * 100.0
-    CBR_5_08 = (load_5_08 / std_load_5_08) * 100.0
-
-    CBR = max(CBR_2_54, CBR_5_08)
-
-    return {
-        "CBR": float(CBR),
-        "CBR_2_54": float(CBR_2_54),
-        "CBR_5_08": float(CBR_5_08),
-        "load_2_54": load_2_54,
-        "load_5_08": load_5_08,
-    }
+    return _cbr_values(penetration, load, area)

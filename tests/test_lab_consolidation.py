@@ -45,12 +45,16 @@ class TestOedometer:
         # Cr = (0.88-0.86) / log(50/25) = 0.02/0.301 = 0.066
         assert res["Cr"] == pytest.approx(0.066, rel=0.1)
 
-    def test_sorted_output(self):
-        # Pass unsorted
-        stress = [200, 25, 800, 100, 50, 400]
-        e = [0.74, 0.88, 0.48, 0.82, 0.86, 0.62]
+    def test_output_keeps_test_order(self):
+        stress = [25, 50, 100, 200, 400, 800, 200]
+        e = [0.88, 0.86, 0.82, 0.74, 0.62, 0.48, 0.52]
         res = oedometer(stress, e)
-        assert list(res["stress"]) == sorted(res["stress"])
+        assert list(res["stress"]) == stress
+
+    def test_shuffled_readings_raise(self):
+        with pytest.raises(ValueError, match="order of the test"):
+            oedometer([200, 25, 800, 100, 50, 400],
+                      [0.74, 0.88, 0.48, 0.82, 0.86, 0.62])
 
     def test_too_few_points(self):
         with pytest.raises(ValueError, match="at least 3"):
@@ -110,16 +114,21 @@ class TestCompressionIndex:
         assert compression_index("skempton", LL=50) == pytest.approx(0.301, rel=1e-3)
 
     def test_rendon(self):
+        # Cc = 0.141 * 2.7^1.2 * (2 / 2.7)^2.38 = 0.227
+        assert compression_index("rendon", e0=1.0, Gs=2.7) == pytest.approx(
+            0.2273, abs=1e-4)
+
+    def test_koppula(self):
         # Cc = 0.01 * 45 = 0.45
-        assert compression_index("rendon", wn=45) == pytest.approx(0.45, rel=1e-3)
+        assert compression_index("koppula", wn=45) == pytest.approx(0.45, rel=1e-3)
 
     def test_nishida(self):
         # Cc = 1.15 * (0.8 - 0.35) = 0.5175
         assert compression_index("nishida", e0=0.8) == pytest.approx(0.5175, rel=1e-3)
 
     def test_nagaraj(self):
-        # Cc = 0.2343 * 0.8 * 2.65 = 0.4967
-        assert compression_index("nagaraj", e0=0.8, Gs=2.65) == pytest.approx(0.4967, rel=1e-2)
+        # Cc = 0.2343 * (50/100) * 2.65 = 0.3104
+        assert compression_index("nagaraj", LL=50, Gs=2.65) == pytest.approx(0.3104, rel=1e-3)
 
     def test_hough(self):
         # Cc = 0.29 * (0.8 - 0.27) = 0.1537

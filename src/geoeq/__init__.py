@@ -9,13 +9,15 @@ modelling, engineering design, soil dynamics, and data I/O.
     import geoeq as ge
     ge.bearing_capacity(c=10, gamma=18, Df=1, B=2, phi=30)
 
+Units are SI. For ft, psf, pcf and kips use ``from geoeq import us``.
+
 Homepage:      https://geoeq.github.io
 Repository:    https://github.com/geoeq/geoeq
 Documentation: https://geoeq.github.io/user-guide.html
 License:       Apache-2.0
 """
 
-__version__ = "0.1.3"
+__version__ = "0.2.0"
 __author__ = "Ripon Chandra Malo"
 __license__ = "Apache-2.0"
 
@@ -162,6 +164,7 @@ from geoeq.site.pile_load import (
     enr,
     pile_impedance,
     beta_integrity,
+    pile_length_ratio,
 )
 
 # Site — Field permeability
@@ -256,7 +259,9 @@ __all__ = [
     # Classification
     "classify_uscs",
     "classify_aashto",
+    "classify_usda",
     "plasticity_chart",
+    "texture_triangle",
     # Grain size
     "sieve_ana",
     "hydro_ana",
@@ -342,6 +347,7 @@ __all__ = [
     "enr",
     "pile_impedance",
     "beta_integrity",
+    "pile_length_ratio",
     # Site — Field permeability
     "slug_test",
     "pumping_test_confined",
@@ -363,6 +369,8 @@ __all__ = [
     "boussinesq_point", "boussinesq_line", "boussinesq_strip",
     "boussinesq_circular", "boussinesq_rect", "westergaard_point",
     "newmark_influence", "stress_2to1", "stress_bulb",
+    "stress_isobar_plot", "bearing_capacity_plot", "settlement_time_plot",
+    "taylor_chart_plot",
     # Design — Bearing capacity
     "bearing_factors", "bearing_capacity", "bearing_allowable",
     "bearing_shape_factors", "bearing_depth_factors",
@@ -390,4 +398,8 @@ __all__ = [
     "gmax_curves_plot", "liquefaction_chart",
     # I/O
     "read_csv", "read_ags", "read_gef", "CPT",
+    # US customary units
+    "us",
 ]
+
+from geoeq import us  # noqa: E402  (needs every name above)

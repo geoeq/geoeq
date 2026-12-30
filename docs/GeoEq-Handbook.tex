@@ -189,12 +189,12 @@ With code examples, worked problems, and figures.\par}
 
 \vfill
 
-{\large Version 0.1.2 \quad\textbar\quad May 2026\par}
+{\large Version 0.2.0 \quad\textbar\quad December 2026\par}
 \vspace{0.5cm}
 {\large Ripon Chandra Malo\par}
 {\small University of Utah\par}
 \vspace{1cm}
-{\small\itshape Licensed under the MIT License\par}
+{\small\itshape Licensed under the Apache License 2.0\par}
 \end{titlepage}
 
 % ============================================================================
@@ -204,8 +204,8 @@ With code examples, worked problems, and figures.\par}
 \vspace*{\fill}
 \noindent
 \copyright\ 2026 Ripon Chandra Malo. All rights reserved.\\[6pt]
-This handbook documents \texttt{geoeq} version 0.1.2, released
-May 2026. The software is distributed under the MIT License; see
+This handbook documents \texttt{geoeq} version 0.2.0, released
+December 2026. The software is distributed under the Apache License 2.0; see
 the \texttt{LICENSE} file in the source tree.\\[6pt]
 The author makes no warranty as to the fitness of these formulas
 for any particular purpose. Always verify critical calculations
@@ -213,7 +213,7 @@ against an authoritative source and apply appropriate engineering
 judgement.\\[1.4cm]
 \textbf{How to cite this work:}\\[4pt]
 Malo, R.~C. (2026). \emph{GeoEq Handbook: A Reference to the
-Geotechnical Engineering Python Library}, v0.1.2.
+Geotechnical Engineering Python Library}, v0.2.0.
 \\[1cm]
 \textbf{Typography.}\quad This handbook is set in Latin Modern
 Roman with TeX Gyre Heros for sans-serif and DejaVu Sans Mono for
@@ -288,7 +288,7 @@ the Python call, and the printed output.
 \section*{Conventions}
 \begin{itemize}[leftmargin=*]
 \item All quantities are in \textbf{SI units} unless explicitly
-      noted: \si{\kilo\newton}, \si{\kilo\pascal}, \si{\meter},
+      noted (US customary units: Section~\ref{sec:us}): \si{\kilo\newton}, \si{\kilo\pascal}, \si{\meter},
       \si{\radian} (angles in degrees on the API surface, internal
       computations in radians).
 \item \textbf{Depth} is positive downward, measured from the ground
@@ -421,6 +421,47 @@ That is four lines of imports plus four short blocks --- a
 complete geotechnical screen of a multi-layer site, ready for a
 report.
 
+\section{US customary units}\label{sec:us}
+
+\texttt{geoeq.us} has the same functions with the same arguments in
+US customary units. It converts the input to SI, calls the function
+described in this handbook, and converts the result back.
+
+\begin{lstlisting}
+from geoeq import us
+
+q = us.bearing_capacity(c=0, gamma=115, Df=5, B=6, L=6, phi=32)
+print(f"q_u = {q['q_u']:.0f} psf")
+S = us.settlement_primary(Cc=0.3, e0=1.0, H=10,
+                          sigma0=1000, delta_sigma=1000)
+print(f"S = {S:.1f} in")
+\end{lstlisting}
+\begin{lstlisting}[style=output]
+q_u = 31904 psf
+S = 5.4 in
+\end{lstlisting}
+
+\begin{center}
+\begin{tabular}{ll}
+\toprule
+Quantity & Unit \\
+\midrule
+Length, depth, footing size & ft \\
+Stress, strength, soil modulus & psf \\
+Unit weight & pcf \\
+Force, moment & lb, lb\,ft (walls: per ft of wall) \\
+Pile loads, pile modulus & kip, ksi \\
+Settlement & in \\
+Hydraulic conductivity, flow & ft/day, ft$^3$/day \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\texttt{us.units("name")} lists the units of one function and
+\texttt{us.convert(1.5, "tsf", "psf")} converts a value. Tests that
+ASTM reports in metric units (sieve, hydrometer, laboratory
+permeability) stay metric, and most plots are only in SI.
+
 % ============================================================================
 %  CHAPTER 2 -- SOIL PROPERTIES
 % ============================================================================
@@ -541,6 +582,8 @@ kN/m\textsuperscript{3} or pcf. Internally:
 \textbf{kind:} \texttt{"dry"} $|$ \texttt{"saturated"} $|$
 \texttt{"bulk"} $|$ \texttt{"submerged"}.
 \textbf{unit:} \texttt{"kN/m3"} (SI) or \texttt{"pcf"} (US customary).
+With \texttt{mass} and \texttt{volume} instead of $G_s$ and $e$ only the
+bulk value can be found; other kinds raise an error.
 \end{funcbox}
 
 \begin{lstlisting}
@@ -746,9 +789,13 @@ Returns the ASTM~D2487 group symbol (e.g. \texttt{"CL"}) and the
 group name (e.g. \texttt{"Lean clay"}). Decision flow:
 \begin{enumerate}\setlength\itemsep{2pt}
 \item Fines $\geq 50\%$ $\to$ fine grained: plasticity chart with
-      $A$-line $PI = 0.73(LL - 20)$ to split clays/silts.
+      $A$-line $PI = 0.73(LL - 20)$ to split clays/silts. On or above
+      the $A$-line with $LL < 50$: \texttt{CL} for $PI > 7$ and
+      \texttt{CL-ML} for $4 \leq PI \leq 7$; otherwise \texttt{ML}.
 \item Otherwise $\to$ coarse grained: gravel/sand split at the
-      coarse fraction; well/poorly graded from $C_u, C_c$.
+      coarse fraction; well/poorly graded from $C_u, C_c$. From 5\% fines
+      on, \texttt{LL} and \texttt{PL} are needed too; for non-plastic fines
+      give 0 for both.
 \end{enumerate}
 \end{funcbox}
 
@@ -756,24 +803,30 @@ group name (e.g. \texttt{"Lean clay"}). Decision flow:
 ge.classify_uscs(LL=48, PL=22, gravel=5, sand=20, fines=75)
 \end{lstlisting}
 \begin{lstlisting}[style=output]
-{'group_symbol': 'CL', 'group_name': 'Lean clay'}
+{'symbol': 'CL', 'name': 'Lean clay'}
 \end{lstlisting}
 
-\subsection{\texttt{ge.classify\_aashto(LL, PL, grain\_res)}}
+\subsection{\texttt{ge.classify\_aashto(LL, PL, ...)}}
 \index{AASHTO}
 
-\begin{funcbox}{ge.classify\_aashto(LL, PL, grain\_res)}
+\begin{funcbox}{ge.classify\_aashto(LL, PL, gravel=0, sand=0, fines=None, passing\_40=None)}
 AASHTO M~145 group with the group index
 \[
 GI = (F - 35)\bigl[0.2 + 0.005(LL - 40)\bigr] + 0.01(F - 15)(PI - 10).
 \]
+A negative total counts as 0; A-2-6 and A-2-7 use the second part only.
+\texttt{gravel} is retained on the No.~10 sieve. \texttt{passing\_40} is
+needed for soils with at most 25\,\% fines and $PI \le 6$, to tell A-1,
+A-3 and A-2-4 apart.
 \end{funcbox}
 
 \begin{lstlisting}
-ge.classify_aashto(LL=48, PL=22, grain_res={"gravel":5,"sand":20,"fines":75})
+ge.classify_aashto(LL=48, PL=22, fines=75)
+ge.classify_aashto(LL=0, PL=0, sand=95, fines=5, passing_40=80)
 \end{lstlisting}
 \begin{lstlisting}[style=output]
-{'group': 'A-7-6', 'GI': 14, 'description': 'Clayey soils'}
+{'group': 'A-7-6', 'group_index': 19, 'description': 'Clayey soils'}
+{'group': 'A-3', 'group_index': 0, 'description': 'Fine sand'}
 \end{lstlisting}
 
 \subsection{\texttt{ge.plasticity\_chart(LL, PL, plot=True)}}
@@ -834,7 +887,7 @@ ASTM D6913; BS~1377-2; IS~2720-4.
 \subsection{Hydrometer analysis --- \texttt{ge.hydro\_ana()}}
 \index{hydrometer}
 
-\begin{funcbox}{ge.hydro\_ana(reading, time, T, Gs, Ws, Fm=1.0, Fz=0.0)}
+\begin{funcbox}{ge.hydro\_ana(reading, time, T, Gs=2.65, Ws=50, Cz=0)}
 ASTM D7928 hydrometer sedimentation. Stokes' law gives equivalent
 particle diameter:
 \[
@@ -842,7 +895,9 @@ D = \sqrt{\frac{18\,\eta(T)\,L_e}{(G_s - 1)\,\gammaw\,t}}\;[\text{mm}]
 \]
 with $L_e$ the effective depth, $\eta(T)$ viscosity of water at
 the test temperature, and $t$ elapsed time. Calibrated for the
-152H hydrometer.
+152H hydrometer, 15 to 30\,\textdegree C. The result is in percent of the
+soil in the hydrometer; \texttt{ge.process\_combined\_data()} multiplies it
+by the part of the sample that passed the No.~200 sieve.
 \end{funcbox}
 
 \begin{lstlisting}
@@ -920,17 +975,18 @@ Mohr--Coulomb parameters:
 \[
 \tau_f = c' + \sigmaeff\,\tan\phi'.
 \]
+If the best line has $c' < 0$, it is fitted again through the origin.
 \end{funcbox}
 
 \begin{lstlisting}
 res = ge.direct_shear(
-    normal=[50, 100, 200, 300],
-    shear=[35, 65, 125, 185],
+    normal_stress=[50, 100, 200, 300],
+    shear_stress=[35, 65, 125, 185],
 )
 print(res)
 \end{lstlisting}
 \begin{lstlisting}[style=output]
-{'c': 5.0, 'phi': 31.0, 'R2': 0.999}
+{'c': 5.0, 'phi': 31.0, 'r_squared': 1.0}
 \end{lstlisting}
 
 \begin{refbox}
@@ -942,7 +998,8 @@ ASTM D3080; Das (2010), Ch.~8.
 
 \begin{funcbox}{ge.triaxial(sigma3, delta\_sigma, kind="CD")}
 Process UU / CU / CD triaxial. Computes principal stresses, $p$--$q$
-plot points, and the failure-envelope $c', \phi'$.
+plot points, and the failure-envelope $c', \phi'$. If the best envelope has
+$c' < 0$, it is fitted again with $c' = 0$.
 \end{funcbox}
 
 \begin{lstlisting}
@@ -950,7 +1007,8 @@ res = ge.triaxial(sigma3=[100, 200, 300], delta_sigma=[180, 280, 380])
 print(res)
 \end{lstlisting}
 \begin{lstlisting}[style=output]
-{'c': 10.0, 'phi': 28.5, 'sigma1': [280, 480, 680]}
+{'c': 28.3, 'phi': 19.5, 'sigma1': [280, 480, 680],
+ 'sigma3': [100, 200, 300]}
 \end{lstlisting}
 
 \subsection{\texttt{ge.unconfined(qu)}}
@@ -979,48 +1037,55 @@ the failure envelope tangent.
 % -----------------------------------------------------------------------
 \section{Consolidation}
 
-\subsection{\texttt{ge.oedometer(stress, strain)}}
+\subsection{\texttt{ge.oedometer(stress, void\_ratio)}}
 \index{oedometer}
 
-\begin{funcbox}{ge.oedometer(stress, strain)}
-Process an $e$--$\log p'$ curve. Returns $C_c$ (compression index)
-and $C_r$ (recompression index) by linear regression in their
-respective ranges.
+\begin{funcbox}{ge.oedometer(stress, void\_ratio)}
+Process an $e$--$\log p'$ curve, given in the order of the test. $C_c$
+(compression index) is the steepest slope between first-time loading
+steps. $C_r$ (recompression index) is the slope of the longest unloading
+branch or, without unloading, of the first two readings.
 \end{funcbox}
 
 \begin{lstlisting}
 res = ge.oedometer(
-    stress=[25, 50, 100, 200, 400, 800],
-    strain=[0.01, 0.03, 0.07, 0.13, 0.19, 0.26]
+    stress=[25, 50, 100, 200, 400, 800, 200],
+    void_ratio=[0.88, 0.86, 0.82, 0.74, 0.62, 0.48, 0.52],
 )
 print(f"Cc = {res['Cc']:.3f}, Cr = {res['Cr']:.3f}")
+\end{lstlisting}
+\begin{lstlisting}[style=output]
+Cc = 0.465, Cr = 0.066
 \end{lstlisting}
 
 \begin{refbox}
 ASTM D2435.
 \end{refbox}
 
-\subsection{\texttt{ge.preconsolidation(e, p, method="casagrande")}}
+\subsection{\texttt{ge.preconsolidation(stress, void\_ratio, method="casagrande")}}
 \index{preconsolidation pressure}
 
-\begin{funcbox}{ge.preconsolidation(e, p, method="casagrande")}
+\begin{funcbox}{ge.preconsolidation(stress, void\_ratio, method="casagrande")}
 Casagrande's graphical method: bisect the angle between the
 tangent at maximum curvature and the horizontal; the
 intersection with the backward extension of the virgin
-compression line is $\sigma'_p$.
+compression line is $\sigma'_p$. The curvature comes from a smooth curve
+fitted to the loading steps; unloading steps are left out. A curve without
+a clear bend raises an error.
 \end{funcbox}
 
 \subsection{\texttt{ge.compression\_index(method, **params)}}
 \index{compression index}
 
 \begin{funcbox}{ge.compression\_index(method, **params)}
-Empirical correlations for $C_c$. Six methods provided:
+Empirical correlations for $C_c$:
 \begin{align*}
 \textbf{Terzaghi--Peck:} &\quad C_c = 0.009\,(LL - 10) \\
 \textbf{Azzouz:}         &\quad C_c = 0.40\,(e_0 - 0.25) \\
 \textbf{Skempton:}       &\quad C_c = 0.007\,(LL - 7) \\
 \textbf{Hough:}          &\quad C_c = 0.30\,(e_0 - 0.27) \\
 \textbf{Rendon-Herrero:} &\quad C_c = 0.141\,G_s^{1.2}\bigl((1+e_0)/G_s\bigr)^{2.38} \\
+\textbf{Koppula:}        &\quad C_c = 0.01\,w_n \\
 \textbf{Nagaraj-Murty:}  &\quad C_c = 0.2343\,(LL/100)\,G_s
 \end{align*}
 \end{funcbox}
@@ -1034,14 +1099,18 @@ ge.compression_index(method="azzouz", e0=0.92)
 0.268
 \end{lstlisting}
 
-\subsection{\texttt{ge.cv(t, deformation, method="root\_time")}}
+\subsection{\texttt{ge.cv(time, deformation, method="log", H\_dr=1)}}
 \index{coefficient of consolidation}
 
-\begin{funcbox}{ge.cv(t, deformation, method="root\_time")}
-\textbf{Root-time (Taylor 1948):}
-$c_v = T_{90}\,H_{dr}^2/t_{90}$ with $T_{90} = 0.848$.\\
-\textbf{Log-time (Casagrande):}
-$c_v = T_{50}\,H_{dr}^2/t_{50}$ with $T_{50} = 0.197$.
+\begin{funcbox}{ge.cv(time, deformation, method="log", H\_dr=1)}
+\textbf{\texttt{"root"} (Taylor 1948):}
+$c_v = T_{90}\,H_{dr}^2/t_{90}$ with $T_{90} = 0.848$; $t_{90}$ is where
+the curve meets the line with 1.15 times the abscissas of the straight
+early part.\\
+\textbf{\texttt{"log"} (Casagrande):}
+$c_v = T_{50}\,H_{dr}^2/t_{50}$ with $T_{50} = 0.197$; $d_{100}$ is where
+the steepest tangent meets the line through the last readings, and $d_0$
+comes from early readings at $t$ and $4t$.
 \end{funcbox}
 
 % -----------------------------------------------------------------------
@@ -1053,6 +1122,7 @@ $c_v = T_{50}\,H_{dr}^2/t_{50}$ with $T_{50} = 0.197$.
 \begin{funcbox}{ge.proctor(water\_content, dry\_density)}
 Fit a parabola to the $(w, \gamma_d)$ points and locate the peak.
 Returns $w_{\text{opt}}$ (\%) and $\gamma_{d,\max}$ (kN/m\textsuperscript{3}).
+A peak outside the tested water contents raises an error.
 \end{funcbox}
 
 \begin{lstlisting}
@@ -1063,7 +1133,7 @@ res = ge.proctor(
 print(res)
 \end{lstlisting}
 \begin{lstlisting}[style=output]
-{'w_opt': 14.4, 'gamma_d_max': 17.87, 'fit_R2': 0.998}
+{'w_opt': 14.9, 'gamma_d_max': 17.73, 'coeffs': [...]}
 \end{lstlisting}
 
 \begin{refbox}
@@ -1140,8 +1210,9 @@ k = \frac{a\,L}{A\,t}\ln\!\left(\frac{h_1}{h_2}\right).
 
 \begin{funcbox}{ge.cbr\_test(penetration, load)}
 California Bearing Ratio at 2.54~mm and 5.08~mm penetration,
-normalised against standard crushed-stone reactions
-(13.24~kN at 2.54~mm; 19.96~kN at 5.08~mm).
+normalised against standard crushed-stone reactions of 1000 and 1500~psi
+(13.34~kN at 2.54~mm; 20.02~kN at 5.08~mm for the standard piston). A curve
+that starts concave upward is first moved to its corrected zero point.
 \end{funcbox}
 
 \begin{lstlisting}
@@ -1150,7 +1221,8 @@ res = ge.cbr_test(penetration=[0, 0.5, 1.0, 2.54, 5.08, 7.62],
 print(res)
 \end{lstlisting}
 \begin{lstlisting}[style=output]
-{'CBR_2.54': 33.2, 'CBR_5.08': 36.1, 'CBR_design': 36.1}
+{'load_2_54': 4.54, 'CBR_2_54': 34.0, 'load_5_08': 7.29,
+ 'CBR_5_08': 36.4, 'CBR': 36.4, 'zero_offset': 0.125}
 \end{lstlisting}
 
 % ============================================================================
@@ -1200,17 +1272,19 @@ Skempton (1986); Seed et al.\ (1985).
 \begin{funcbox}{ge.spt\_n160(N60, sigma\_v, method)}
 Overburden-corrected blow count $(N_1)_{60} = C_N\,N_{60}$:
 \begin{align*}
-\textbf{Liao--Whitman (1986):}      & \quad C_N = \sqrt{p_a / \sigmavp},\;\; C_N \leq 2 \\
+\textbf{Liao--Whitman (1986):}      & \quad C_N = \sqrt{p_a / \sigmavp} \\
 \textbf{Skempton (1986), sand:}     & \quad C_N = \tfrac{2}{1 + \sigmavp/p_a} \\
 \textbf{Peck--Hanson--Thornburn:}   & \quad C_N = 0.77\,\log_{10}(2000/\sigmavp')
 \end{align*}
+$C_N \leq 1.7$, the limit for liquefaction work; change it with
+\texttt{cn\_max}.
 \end{funcbox}
 
 \begin{lstlisting}
 ge.spt_n160(N60=18, sigma_v=120, method="liao_whitman")
 \end{lstlisting}
 \begin{lstlisting}[style=output]
-16.55
+16.43
 \end{lstlisting}
 
 \subsection{\texttt{ge.spt\_n160cs(N160, FC)}}
@@ -1226,7 +1300,7 @@ with $\alpha, \beta$ piecewise-linear in fines content $FC$.
 \begin{funcbox}{ge.spt\_friction\_angle(N, sigma\_v, method)}
 Three correlations:
 \begin{align*}
-\textbf{Hatanaka--Uchida (1996):} & \quad \phi' = \sqrt{20\,(N_1)_{60}} + 20 \\
+\textbf{Hatanaka--Uchida (1996):} & \quad \phi' = \sqrt{15.4\,(N_1)_{60}} + 20 \\
 \textbf{Kulhawy--Mayne (1990):}   & \quad \phi' = \tan^{-1}\!\left[
                                     \tfrac{N_{60}}{12.2 + 20.3(\sigmavp/p_a)}\right]^{0.34} \\
 \textbf{Peck--Hanson--Thornburn:} & \quad \phi' = 27.1 + 0.30 N - 5.4\cdot10^{-4} N^2
@@ -1234,19 +1308,22 @@ Three correlations:
 \end{funcbox}
 
 \begin{lstlisting}
-ge.spt_friction_angle(N=15, sigma_v=80, method="hatanaka")
+ge.spt_friction_angle(N=15, method="hatanaka")
 \end{lstlisting}
 \begin{lstlisting}[style=output]
-33.2   # degrees
+35.2   # degrees
 \end{lstlisting}
 
 \subsection{\texttt{ge.spt\_su(N60, method, PI)}}
 
 \begin{funcbox}{ge.spt\_su(N60, method, PI)}
 \begin{align*}
-\textbf{Stroud (1974):} & \quad S_u = f_1\,N_{60},\quad f_1 \in [4,6] \\
+\textbf{Stroud (1974):} & \quad S_u = f_1\,N_{60} \\
 \textbf{Hara (1974):}   & \quad S_u = 29\,N_{60}^{0.72}
 \end{align*}
+Stroud's $f_1$ falls with plasticity: 6.4~kPa at $PI = 15$, 5.3 at 20,
+4.6 at 30 and 4.4 from 50 (read from the average line of Stroud \& Butler,
+1975). \texttt{PI} is required.
 \end{funcbox}
 
 \subsection{\texttt{ge.spt\_dr(N160, method="meyerhof")} and \texttt{ge.spt\_modulus(...)}}
@@ -1294,6 +1371,10 @@ ge.cpt_ic(Qt=80, Fr=1.2)
 \begin{lstlisting}[style=output]
 1.951   # SBT zone 6, 'Sands - clean sand to silty sand'
 \end{lstlisting}
+
+\texttt{ge.cpt\_sbt} returns the zone. A reading that cannot be classified
+(a gap, or $Q_t \leq 0$) gets \texttt{None} in an array and raises an error
+on its own.
 
 \subsection{\texttt{ge.cpt\_sbt\_plot(Qt, Fr)}}
 
@@ -1350,6 +1431,15 @@ Bjerrum (1972): $\mu_R$ vs.\ PI, reducing FVT $S_u$ to design.
 The six pressuremeter functions cover modulus, limit pressure,
 $S_u$, bearing capacity, settlement, and $K_0$ extraction per
 M\'enard (1975) and Baguelin et al.\ (1978).
+\texttt{pmt\_parameters} finds the elastic phase as the stiffest part of
+the curve; give \texttt{elastic\_range} to choose it yourself.
+\texttt{pmt\_bearing} takes $k_p$ from Fascicule 62-V (1993), with the
+soil, the depth and the shape:
+\begin{lstlisting}
+ge.pmt_bearing(pL=800, p0=100, sigma_v=50, shape="square",
+               soil="clay", De=1.0, B=2.0)["qu"]    # 680 kPa
+ge.pmt_su(pL=600, p0=100)                            # 70.8 kPa
+\end{lstlisting}
 
 \subsection{Plate-load test --- \texttt{ge.plt\_bearing / ge.plt\_subgrade\_modulus / ...}}
 
@@ -1360,25 +1450,44 @@ results to a real footing.
 \subsection{Pile-load-test interpretation (nine methods)}
 \index{Davisson}\index{Chin}
 
-\begin{funcbox}{ge.davisson(load, settlement, D, L, A, E)}
+\begin{funcbox}{ge.davisson(load, settlement, diameter, length, area, elastic\_modulus)}
 Davisson's offset limit: ultimate at the intersection of the
 load--settlement curve with the line
-$s = PL/AE + (4 + D/120)~\text{mm}$.
+$s = PL/AE + (3.81 + D/120)~\text{mm}$. Lengths in mm, area in
+mm\textsuperscript{2}, modulus in GPa, readings in the order of the test.
 \end{funcbox}
 
 \begin{funcbox}{ge.chin(load, settlement)}
 Chin's hyperbolic method: plot $s/Q$ vs.\ $s$; ultimate $= 1/$slope.
 \end{funcbox}
 
-Plus De Beer, Hansen 80\%, FHWA 5\%, Case method, Hiley,
-Danish formula, and ENR.
+\begin{funcbox}{ge.hansen\_80(load, settlement)}
+Hansen's 80\% criterion: fit $\sqrt{s}/Q = a\,s + b$ to the last part of
+the curve; $Q_u = 1/(2\sqrt{ab})$ at $s_u = b/a$.
+\end{funcbox}
+
+\begin{funcbox}{ge.hiley(hammer\_weight, drop\_height, efficiency, set\_per\_blow, elastic\_compression, pile\_weight, restitution)}
+$Q_u = \dfrac{W h \eta}{s + c/2}\cdot\dfrac{W + e^2 P}{W + P}$, with $P$ the
+weight of the pile and its helmet.
+\end{funcbox}
+
+\begin{funcbox}{ge.beta\_integrity(force\_down, force\_up, shaft\_resistance=0)}
+Remaining cross-section $\beta = (1-\alpha)/(1+\alpha)$ with
+$\alpha = (R/2 - F_u)/(F_d - R)$ (Rausche \& Goble, 1979).
+\end{funcbox}
+
+Plus De Beer, FHWA 5\%, Case method, Danish formula, and ENR.
 
 \begin{lstlisting}
 loads = [0, 100, 250, 500, 800, 1100, 1400]
 sett  = [0,   1,   3,    7,   14,   25,   45]
-Qu_dav  = ge.davisson(loads, sett, D=0.4, L=15, A=0.126, E=30e6)
-Qu_chin = ge.chin(loads, sett)
-print(Qu_dav, Qu_chin)
+dav  = ge.davisson(loads, sett, diameter=400, length=15000,
+                   area=125664, elastic_modulus=30)
+chin = ge.chin(loads, sett)
+print(f"{dav['Qu_davisson']:.0f} kN, {chin['Qu_chin']:.0f} kN")
+\end{lstlisting}
+\begin{lstlisting}[style=output]
+610 kN, 2118 kN
 \end{lstlisting}
 
 % -----------------------------------------------------------------------
@@ -1393,6 +1502,11 @@ k = \frac{r^2 \ln(2 L_e / R)}{2 L_e\,T_0}.
 
 \begin{funcbox}{ge.pumping\_test\_confined(Q, h1, h2, r1, r2, H)}
 Thiem (confined): $k = \dfrac{Q\,\ln(r_2/r_1)}{2\pi H (h_2 - h_1)}$.
+\end{funcbox}
+
+\begin{funcbox}{ge.lefranc\_test(Q, H, D, L)}
+Lefranc, constant head $H$ on a cavity of diameter $D$ and length $L$:
+$k = Q/(FH)$ with $F = 2\pi L / \ln\bigl(L/D + \sqrt{1 + (L/D)^2}\bigr)$.
 \end{funcbox}
 
 \begin{funcbox}{ge.dcp\_cbr(dcpi, method="webster")}\index{DCP}
@@ -1700,7 +1814,8 @@ ge.newmark_influence(m=1.0, n=1.0)    # Das Table 6.5
 \end{lstlisting}
 
 \begin{funcbox}{ge.boussinesq\_rect(q, B, L, z, position="corner")}
-Uses Fadum's $I$ with superposition for centre / edge / corner.
+Uses Fadum's $I$ with superposition for centre / edge / corner. The
+edge position is the midpoint of a \emph{long} edge.
 \end{funcbox}
 
 \subsection{\texttt{ge.westergaard\_point(P, z, r=0, mu=0)}}\index{Westergaard}
@@ -1708,7 +1823,7 @@ Uses Fadum's $I$ with superposition for centre / edge / corner.
 \begin{funcbox}{ge.westergaard\_point(P, z, r=0, mu=0)}
 Westergaard's stratified-medium solution:
 \[
-\Delta\sigma_z = \frac{P}{\pi z^2}\cdot
+\Delta\sigma_z = \frac{P}{2\pi z^2}\cdot
 \frac{\eta}{[\eta^2 + (r/z)^2]^{3/2}},\quad
 \eta = \sqrt{\tfrac{1 - 2\mu}{2 - 2\mu}}.
 \]
@@ -1804,7 +1919,10 @@ Hansen / Vesic: piecewise-linear $k$-factor.
 \end{funcbox}
 
 \begin{funcbox}{ge.bearing\_inclination\_factors(beta, phi, c, method)}
-$i_c = i_q = (1 - \beta/90)^2$; $i_\gamma = (1 - \beta/\phi)^2$.
+$i_c = i_q = (1 - \beta/90)^2$; $i_\gamma = (1 - \beta/\phi)^2$ for
+$\beta < \phi$ and $0$ beyond. These are Meyerhof's factors; for Hansen and
+Vesic they are used with a warning, and Terzaghi's method takes no
+inclined load.
 \end{funcbox}
 
 \section{Ultimate and allowable capacity}
@@ -1813,6 +1931,12 @@ $i_c = i_q = (1 - \beta/90)^2$; $i_\gamma = (1 - \beta/\phi)^2$.
 Computes Eq.~\ref{eq:bearing} with all selectable corrections.
 Returns a dict with \texttt{q\_u}, the factors used, and the
 method name.
+
+\texttt{water\_table="deep"} uses the unit weights as given. For
+\texttt{"at\_base"} (water at footing level) and \texttt{"above\_base"}
+(water at ground surface) give \emph{saturated} unit weights: the
+function subtracts $\gamma_w$ itself. The shorter of \texttt{B} and
+\texttt{L} is used as the width.
 \end{funcbox}
 
 \begin{worked}{Square footing on dense sand}
@@ -1865,13 +1989,20 @@ Generated by \texttt{ge.bearing\_capacity\_plot()}.}
 
 \section{Immediate (elastic) settlement}
 
-\begin{funcbox}{ge.settlement\_immediate(q, B, Es, mu=0.3, Ip=None, shape="rigid\_square")}
+\begin{funcbox}{ge.settlement\_immediate(q, B, Es, mu=0.3, Ip=None, shape="rigid\_square", L=None)}
 Janbu--Steinbrenner form:
 \[
 S_i = q B\,\frac{1 - \mu^2}{E_s}\,I_p.
 \]
 $I_p$ defaults from \texttt{shape}: 0.88 rigid square, 0.79 rigid
-circle, 1.12 flexible centre, 0.56 flexible corner, ${\sim}2$ strip.
+circle, ${\sim}2$ rigid strip. For the flexible shapes it follows from
+\texttt{L} with $m = L/B$ (1.12 at the centre and 0.56 at the corner of a
+square):
+\[
+I_{p,\text{corner}} = \frac{1}{\pi}\left[m\ln\frac{1+\sqrt{m^2+1}}{m}
+  + \ln\bigl(m+\sqrt{m^2+1}\bigr)\right],\qquad
+I_{p,\text{centre}} = 2\,I_{p,\text{corner}}.
+\]
 \end{funcbox}
 
 \begin{lstlisting}
@@ -1885,7 +2016,8 @@ ge.settlement_immediate(q=200, B=2, Es=10000, mu=0.3,
 \section{Primary consolidation}
 
 \begin{funcbox}{ge.settlement\_primary(Cc, e0, H, sigma0, delta\_sigma, Cr=None, sigma\_pc=None, kind="auto")}
-Three regimes selected automatically by \texttt{kind="auto"}:
+$H$ is the full layer thickness. Three regimes, selected from the final
+stress by \texttt{kind="auto"} or \texttt{kind="OC"}:
 \begin{equation}
 \begin{aligned}
 \text{NC:}\;\;\;       & S = \tfrac{C_c H}{1+e_0}\log_{10}\tfrac{\sigmavp_f}{\sigmavp_0}\\
@@ -1935,7 +2067,8 @@ S = C_1 C_2\,q_{\text{net}}\,\sum_i \frac{I_{z,i}}{E_{s,i}}\,\Delta z_i,
 with embedment correction $C_1 = 1 - 0.5(\sigmavp_0/q_{\text{net}})$
 and creep correction $C_2 = 1 + 0.2\log_{10}(t/0.1)$ (years). The
 strain-influence diagram $I_z$ peaks at $z = 0.5B$ axisymmetric or
-$z = 1.0B$ strip.
+$z = 1.0B$ strip, and is integrated exactly over each layer. The layers
+must cover the whole influence depth ($2B$, or $4B$ for a strip).
 \end{funcbox}
 
 \begin{lstlisting}
@@ -1944,8 +2077,8 @@ ge.settlement_schmertmann(q_net=100, B=2, Es=[10000, 30000],
                            Df=1, t_years=10, shape="square")
 \end{lstlisting}
 \begin{lstlisting}[style=output]
-{'S': 0.0157, 'C1': 0.91, 'C2': 1.40,
- 'Iz_peak': 0.665, 'z_peak': 1.0, 'z_max': 4.0,
+{'S': 0.0138, 'C1': 0.91, 'C2': 1.40,
+ 'Iz_peak': 0.667, 'z_peak': 1.0, 'z_max': 4.0,
  'layers': [...]}
 \end{lstlisting}
 
@@ -1984,10 +2117,12 @@ consolidation $U$ vs.\ time factor $T_v$. Generated by
 
 \section{At-rest coefficient}
 
-\begin{funcbox}{ge.K0(phi, OCR=1, method="jaky")}\index{K0!at-rest}
-\textbf{Jaky (1944):} $K_0 = 1 - \sin\phi$.\\
+\begin{funcbox}{ge.K0(phi, OCR=1, method="jaky", PI=None)}\index{K0!at-rest}
+\textbf{Jaky (1944):} $K_0 = 1 - \sin\phi$, only for $\mathrm{OCR} = 1$.\\
 \textbf{Mayne \& Kulhawy (1982):}
-$K_0 = (1 - \sin\phi)\,\mathrm{OCR}^{\sin\phi}$.
+$K_0 = (1 - \sin\phi)\,\mathrm{OCR}^{\sin\phi}$.\\
+\textbf{Alpan (1967), NC clays:} $K_0 = 0.19 + 0.233\log_{10} PI$
+(\texttt{method="alpan"}, needs \texttt{PI}).
 \end{funcbox}
 
 \begin{lstlisting}
@@ -2022,16 +2157,19 @@ ge.Ka(phi=30) * ge.Kp(phi=30)
 
 \begin{funcbox}{ge.Ka(..., delta, alpha, beta, method="coulomb")}
 Coulomb's formula with wall friction $\delta$, wall inclination
-$\alpha$, backfill slope $\beta$ --- full expression in Das (2014)
-Eq.~8.5.
+$\alpha$ (positive when the top leans away from the backfill, which raises
+$K_a$), backfill slope $\beta$ --- full expression in Das (2014)
+Eq.~8.5. Rankine does not accept $\delta$ or $\alpha$.
 \end{funcbox}
 
 \section{Distribution and resultant}
 
 \begin{funcbox}{ge.earth\_pressure(gamma, H, phi, c=0, kind="active", surcharge=0, water\_table=None)}
 Returns a dict with $K$, $P_{\text{soil}}$, $P_{\text{water}}$,
-$P_{\text{total}}$, line-of-action $h_{\text{point}}$, and top/bottom
-pressures.
+$P_{\text{total}}$, line-of-action $h_{\text{point}}$ (height of
+$P_{\text{total}}$ above the base), and top/bottom soil pressures.
+Below the water table the soil part uses $\gamma - \gamma_w$. With
+cohesion, the tension zone at the top counts as zero pressure.
 \end{funcbox}
 
 \begin{lstlisting}
@@ -2098,24 +2236,28 @@ Eccentric loading on the base:
 \begin{align*}
 e         &= |M_{\text{net}}|/V \\
 q_{\max}  &= (V/B)(1 + 6e/B)\;\;\text{when } e \leq B/6 \\
-q_{\max}  &= 4V/[3(B - 2e)]\;\;\text{when } e > B/6
+q_{\max}  &= 4V/[3(B - 2e)]\;\;\text{when } B/6 < e < B/2
 \end{align*}
+For $e \geq B/2$ the wall overturns and the function raises an error.
 \end{funcbox}
 
 \subsection{Sheet piles}
 
-\begin{funcbox}{ge.sheet\_pile(gamma, H, phi, c=0, kind="cantilever")}
-Cantilever sheet pile in cohesionless soil (Blum's simplified):
-$D_{\text{theory}} = H\sqrt{K_a / (K_p - K_a)}$,
-$D_{\text{design}} = 1.3\,D_{\text{theory}}$.
+\begin{funcbox}{ge.sheet\_pile(gamma, H, phi, c=0, gamma\_sub=None, water\_table=None)}
+Cantilever sheet pile (Blum's simplified): $D_{\text{theory}}$
+balances active, passive and water moments about the toe, and
+$D_{\text{design}} = 1.3\,D_{\text{theory}}$. For dry cohesionless soil
+\[
+D_{\text{theory}} = \frac{H}{(K_p/K_a)^{1/3} - 1}.
+\]
 \end{funcbox}
 
 \begin{lstlisting}
 ge.sheet_pile(gamma=18, H=4, phi=30)
 \end{lstlisting}
 \begin{lstlisting}[style=output]
-{'Ka': 0.333, 'Kp': 3.0, 'D_theory': 1.51,
- 'D_design': 1.96, 'method': 'Blum cantilever (approximate)'}
+{'Ka': 0.333, 'Kp': 3.0, 'D_theory': 3.70,
+ 'D_design': 4.81, 'method': 'Blum cantilever (approximate)'}
 \end{lstlisting}
 
 % ============================================================================
@@ -2126,7 +2268,9 @@ ge.sheet_pile(gamma=18, H=4, phi=30)
 \section{End bearing}
 
 \begin{funcbox}{ge.pile\_end\_bearing(phi=None, sigma\_v\_eff=None, Su=None, method="meyerhof", c=None)}
-Sand: $q_p = \sigmavp\,N_q^*$. Clay: $q_p = 9\,S_u$ (Skempton).
+Sand: $q_p = \sigmavp\,N_q^* \leq 0.5\,p_a\,N_q^*\tan\phi$, with $N_q^*$
+from Meyerhof's table for piles (1976), $\phi = 20$ to $45^\circ$.
+Clay: $q_p = 9\,S_u$ (Skempton).
 \end{funcbox}
 
 \begin{lstlisting}
@@ -2134,7 +2278,7 @@ ge.pile_end_bearing(phi=35, sigma_v_eff=100, method="meyerhof")
 ge.pile_end_bearing(Su=100)
 \end{lstlisting}
 \begin{lstlisting}[style=output]
-{'q_p': 6311, 'Nq_star': 63.1, 'method': 'meyerhof'}
+{'q_p': 5006, 'Nq_star': 143.0, 'q_l': 5006, 'method': 'meyerhof'}
 {'q_p': 900, 'Nc_star': 9.0, 'method': 'skempton_clay'}
 \end{lstlisting}
 
@@ -2142,23 +2286,27 @@ ge.pile_end_bearing(Su=100)
 
 \begin{funcbox}{ge.pile\_skin\_friction(Su=None, sigma\_v\_eff=None, method="alpha", phi=None, ...)}
 \begin{itemize}
-\item $\alpha$ (clay, total): $f_s = \alpha S_u$ with $\alpha$ from
-      API RP~2A table.
+\item $\alpha$ (clay, total): $f_s = \alpha S_u$ with
+      $\alpha = 0.5\,\psi^{-0.5}$ for $\psi = S_u/\sigmavp \leq 1$ and
+      $0.5\,\psi^{-0.25}$ above, at most 1 (API RP~2A, 1993).
 \item $\beta$ (effective stress): $f_s = \beta\sigmavp$,
       $\beta = K\tan\delta$.
 \item $\lambda$ (offshore long piles):
-      $f_{s,\text{avg}} = \lambda(\bar{\sigmavp} + 2\bar{S_u})$.
+      $f_{s,\text{avg}} = \lambda(\bar{\sigmavp} + 2\bar{S_u})$, with
+      $\lambda$ from the embedded length \texttt{L}.
 \end{itemize}
 \end{funcbox}
 
 \begin{lstlisting}
-ge.pile_skin_friction(Su=20, method="alpha")        # soft clay
-ge.pile_skin_friction(Su=200, method="alpha")       # stiff clay
+ge.pile_skin_friction(Su=20, sigma_v_eff=100)       # soft clay
+ge.pile_skin_friction(Su=200, sigma_v_eff=100)      # stiff clay
+ge.pile_skin_friction(Su=50, sigma_v_eff=100, method="lambda", L=20)
 ge.pile_skin_friction(sigma_v_eff=100, method="beta", phi=30)
 \end{lstlisting}
 \begin{lstlisting}[style=output]
 {'f_s': 20.0,  'alpha': 1.00, 'method': 'alpha'}
-{'f_s': 70.0,  'alpha': 0.35, 'method': 'alpha'}
+{'f_s': 84.1,  'alpha': 0.42, 'method': 'alpha'}
+{'f_s': 34.6,  'lambda': 0.173, 'method': 'lambda'}
 {'f_s': 28.87, 'beta': 0.289, 'method': 'beta'}
 \end{lstlisting}
 
@@ -2191,7 +2339,13 @@ ge.pile_group_efficiency(n=3, m=3, D=0.3, s=0.9)
 \end{lstlisting}
 
 \begin{funcbox}{ge.pile\_settlement(Q\_w, Q\_p, Q\_s, D, L, Es, Ep, ...)}
-Vesic 3-component: $s = s_1 + s_2 + s_3$.
+Vesic 3-component: $s = s_1 + s_2 + s_3$ with
+\[
+s_1 = \frac{(Q_p + 0.5\,Q_s)L}{A_p E_p},\quad
+s_2 = \frac{Q_p C_p}{D\,q_p},\quad
+s_3 = \frac{Q_s C_s}{L\,q_p}.
+\]
+$q_p$ is the ultimate unit tip resistance (\texttt{qp\_ult}, required).
 \end{funcbox}
 
 % ============================================================================
@@ -2230,8 +2384,11 @@ Valid only for $\beta > \phi$.
 \section{Taylor stability number}
 
 \begin{funcbox}{ge.taylor\_stability(phi, c, gamma, H, beta)}
-$FS = c / (m\,\gamma H)$. Reads $m$ from a closed-form fit to
-Taylor's chart.
+$FS = c / (m\,\gamma H)$, with $m$ interpolated from Taylor's table for
+$\phi = 0$--$30°$ and $\beta = 15$--$90°$. $FS$ is the factor on
+cohesion with friction fully mobilised, so for $\phi > 0$ it is larger
+than the factor on total shear strength. For $\beta \leq \phi$ it is
+infinite.
 \end{funcbox}
 
 \begin{lstlisting}
@@ -2289,19 +2446,25 @@ ge.gmax(Vs=200, gamma=20)
 \end{lstlisting}
 
 \begin{funcbox}{ge.gmax\_hardin(e, sigma\_m\_eff, OCR=1, PI=0, soil\_type)}
-Hardin \& Black (1968):
-$\Gmax = A\,F(e)\,\mathrm{OCR}^k\,(\sigma'_m/p_a)^{0.5}\,(p_a/100)$.
+Hardin \& Black (1968), stresses in kPa:
+$\Gmax = A\,F(e)\,\mathrm{OCR}^k\,\sqrt{\sigma'_m}$, with
+$A = 6900$, $F = (2.17 - e)^2/(1 + e)$ for round grains and
+$A = 3230$, $F = (2.97 - e)^2/(1 + e)$ for angular grains and clay.
 \end{funcbox}
 
 \section{Modulus reduction and damping}
 
 \begin{funcbox}{ge.modulus\_reduction(strain, sigma\_m\_eff=100, PI=15, OCR=1)}
 Darendeli (2001):
-$G/\Gmax = 1 / (1 + (\gamma/\gamma_r)^{0.92})$.
+$G/\Gmax = 1 / (1 + (\gamma/\gamma_r)^{0.919})$.
+\texttt{method="vucetic\_dobry"} reads the 1991 chart instead.
 \end{funcbox}
 
 \begin{funcbox}{ge.damping\_ratio(strain, sigma\_m\_eff=100, PI=15, OCR=1)}
-$D = D_{\min} + (D_{\max} - D_{\min})(1 - G/\Gmax)$.
+Darendeli (2001):
+$D = b\,(G/\Gmax)^{0.1} D_{\text{Masing}} + D_{\min}$, with
+$b = 0.6329 - 0.0057 \ln N$ and $D_{\text{Masing}}$ from the area of the
+hysteresis loop.
 \end{funcbox}
 
 \begin{lstlisting}
@@ -2327,6 +2490,8 @@ Idriss (1999) magnitude-dependent:
 r_d = \exp\!\bigl[\alpha(z) + \beta(z)\,M_w\bigr]
 \]
 with $\alpha, \beta$ smooth functions of $z$.
+\texttt{method="cetin\_2004"} also needs \texttt{amax} (fraction of
+$g$) and \texttt{Vs12} (mean $V_s$ of the top 12~m, m/s).
 \end{funcbox}
 
 \begin{lstlisting}
@@ -2422,7 +2587,9 @@ ge.liquefaction_chart(
 \includegraphics[width=0.92\textwidth]{figures/liquefaction_chart.pdf}
 \caption{Liquefaction triggering chart. CRR curves from Youd
 et al.\ (2001) and Idriss \& Boulanger (2008). Field data points
-coloured by their computed FS$_L$: red = liquefying, green = safe.
+coloured by their computed FS$_L$: red = liquefying, green = safe. The
+shaded side of the first curve (CSR $>$ CRR) liquefies. For other
+magnitudes the curves are scaled by the MSF.
 Generated by \texttt{ge.liquefaction\_chart()}.}
 \label{fig:liq}
 \end{figure}
@@ -2466,14 +2633,17 @@ groups["GEOL"]["data"][0]["GEOL_DESC"]  # 'Topsoil'
 \begin{funcbox}{ge.read\_gef(path, encoding="latin-1")}
 Reads the Dutch GEF header (\texttt{\#KEY= value} until
 \texttt{\#EOH=}) and the columnar data, applying
-\texttt{\#COLUMNVOID} placeholders as NaN.
+\texttt{\#COLUMNVOID} placeholders as NaN. A row that cannot be read
+raises an error.
 \end{funcbox}
 
 \section{CPT container --- \texttt{ge.CPT}}
 
 \begin{funcbox}{ge.CPT(depth, qc, fs, u2, title) \quad .from\_gef(path) \quad .from\_ags(path)}
 Light container around (depth, $q_c$, $f_s$, $u_2$) with two
-classmethods to load directly from file.
+classmethods to load directly from file. They find the columns by GEF
+quantity number or AGS heading and convert $q_c$, $f_s$ and $u_2$ to kPa.
+For an AGS file with several soundings, give \texttt{loca\_id}.
 \end{funcbox}
 
 \begin{lstlisting}
@@ -2568,7 +2738,7 @@ dense sand is not a concern.
 \multicolumn{2}{l}{\textit{Lab}}\\
 \code{ge.sieve\_ana(opening, mass\_retained)} & dict\\
 \code{ge.proctor(water\_content, dry\_density)} & dict\\
-\code{ge.cv(t, deformation)} & $c_v$\\\midrule
+\code{ge.cv(time, deformation)} & $c_v$\\\midrule
 \multicolumn{2}{l}{\textit{Site}}\\
 \code{ge.spt\_n60(N, ER)} & $N_{60}$\\
 \code{ge.cpt\_sbt(Qt, Fr)} & zone\\\midrule
@@ -2595,6 +2765,8 @@ dense sand is not a concern.
 \begin{description}\setlength\itemsep{2pt}
 \item[AGS (2017).] \emph{Electronic transfer of geotechnical and
   geoenvironmental data}, Version 4.0.4.
+\item[Alpan, I. (1967).] The empirical evaluation of the coefficient
+  $K_0$ and $K_{0R}$. \emph{Soils and Foundations}, 7(1), 31--40.
 \item[Andrus, R.D. \& Stokoe, K.H. (2000).] Liquefaction resistance
   of soils from shear-wave velocity. \emph{J.\ Geotech.\
   Geoenviron.\ Eng.}, 126(11), 1015--1025.

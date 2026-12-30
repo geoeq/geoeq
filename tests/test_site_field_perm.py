@@ -61,11 +61,11 @@ class TestPumpingTestUnconfined:
 
 class TestLefrancTest:
     def test_basic(self):
-        k = lefranc_test(Q=1e-5, H=2.0, D=0.076)
+        k = lefranc_test(Q=1e-5, H=2.0, D=0.076, L=0.5)
         assert k > 0
         assert 1e-8 < k < 1e-3
 
     def test_higher_flow_rate_higher_k(self):
-        k1 = lefranc_test(1e-5, 2.0, 0.076)
-        k2 = lefranc_test(2e-5, 2.0, 0.076)
+        k1 = lefranc_test(1e-5, 2.0, 0.076, 0.5)
+        k2 = lefranc_test(2e-5, 2.0, 0.076, 0.5)
         assert k2 > k1

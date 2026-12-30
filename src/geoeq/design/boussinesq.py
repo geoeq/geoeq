@@ -177,14 +177,15 @@ def boussinesq_rect(
     """Vertical stress under a uniformly loaded rectangle B x L.
 
     Uses Fadum (1948) corner influence value, with superposition for
-    'centre' (4x mB/2 x L/2 sub-rectangles) and 'edge_mid' positions.
+    'centre' (4 sub-rectangles B/2 x L/2) and 'edge' (2 sub-rectangles
+    B x L/2) positions.
 
     Parameters
     ----------
     q : float
         Surface pressure (kPa).
     B, L : float
-        Rectangle dimensions (m). Convention: L >= B.
+        Rectangle dimensions (m). The larger one is taken as the length L.
     z : float
         Depth below surface (m).
     position : str
@@ -209,8 +210,10 @@ def boussinesq_rect(
         I = newmark_influence((B / 2) / z, (L / 2) / z)
         return float(q * 4 * I)
     elif position == "edge":
-        # Two rectangles each B/2 x L sharing a corner at the edge mid.
-        I = newmark_influence((B / 2) / z, L / z)
+        # Midpoint of a LONG edge: two rectangles, each B x L/2, share a
+        # corner there (B = short side, L = long side).
+        short, long_ = min(B, L), max(B, L)
+        I = newmark_influence(short / z, (long_ / 2) / z)
         return float(q * 2 * I)
     raise ValueError("position must be 'corner', 'centre', or 'edge'.")
 
@@ -221,9 +224,11 @@ def boussinesq_rect(
 def westergaard_point(P: float, z: float, r: float = 0.0, mu: float = 0.0) -> float:
     """Westergaard vertical stress for a point load on a layered medium.
 
-        delta_sigma_z = (P / (pi z^2)) * eta / (eta^2 + (r/z)^2)^(3/2)
+        delta_sigma_z = (P / (2 pi z^2)) * eta / (eta^2 + (r/z)^2)^(3/2)
 
-    where eta = sqrt( (1 - 2mu) / (2 - 2mu) ).
+    where eta = sqrt( (1 - 2mu) / (2 - 2mu) ). With this factor the stress
+    integrated over any horizontal plane equals P. For mu = 0 and r = 0 it
+    reduces to P / (pi z^2).
 
     For thinly stratified soils (alternating stiff/soft) the Westergaard
     solution gives lower stresses than Boussinesq.
@@ -238,7 +243,7 @@ def westergaard_point(P: float, z: float, r: float = 0.0, mu: float = 0.0) -> fl
         raise ValueError("mu must be in [0, 0.5).")
     eta_sq = (1 - 2 * mu) / (2 - 2 * mu) if mu < 0.5 else 0.0
     eta = np.sqrt(eta_sq) if eta_sq > 0 else 1e-9
-    return float(P / (np.pi * z ** 2) * eta / (eta_sq + (r / z) ** 2) ** 1.5)
+    return float(P / (2 * np.pi * z ** 2) * eta / (eta_sq + (r / z) ** 2) ** 1.5)
 
 
 # -----------------------------------------------------------------

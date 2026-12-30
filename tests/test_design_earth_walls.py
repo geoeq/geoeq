@@ -116,8 +116,8 @@ def test_bearing_within_kern():
 
 
 def test_bearing_outside_kern():
-    # B=2, V=400, M=600 -> e = 1.5 > B/6 = 0.333
-    res = wall_bearing(V=400, M_net=600, B=2)
+    # B=2, V=400, M=300 -> e = 0.75 > B/6 = 0.333
+    res = wall_bearing(V=400, M_net=300, B=2)
     assert not res["within_kern"]
     assert res["q_min"] == 0
 

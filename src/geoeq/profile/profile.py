@@ -65,8 +65,14 @@ class SoilProfile:
     ...     (8, 20, Soil("Dense Sand", gamma=19, gamma_sat=20.5)),
     ... ], water_table=2.0)
     >>> round(p.effective_stress(10), 1)
-    133.7
+    109.5
     """
+
+    # What geoeq.us.SoilProfile changes.
+    units = "SI"
+    _gamma_w = GAMMA_WATER
+    _length_unit = "m"
+    _stress_unit = "kPa"
 
     def __init__(
         self,
@@ -83,15 +89,23 @@ class SoilProfile:
                     f"Layer {i}: bottom ({bot}) must be > top ({top}).")
             if not np.isclose(top, prev_bot):
                 raise ValueError(
-                    f"Layer {i} starts at {top} m but previous layer ended "
-                    f"at {prev_bot} m -- profile must be contiguous.")
-            if not isinstance(soil, Soil):
-                raise TypeError(
-                    f"Layer {i}: third element must be a Soil instance.")
+                    f"Layer {i} starts at {top} {self._length_unit} but "
+                    f"previous layer ended at {prev_bot} {self._length_unit} "
+                    "-- profile must be contiguous.")
+            self._check_soil(soil, f"Layer {i}: third element")
             self._layers.append(_Layer(float(top), float(bot), soil))
             prev_bot = bot
         self.water_table = (
             float("inf") if water_table is None else float(water_table))
+
+    def _check_soil(self, soil, what: str) -> None:
+        if not isinstance(soil, Soil):
+            raise TypeError(f"{what} must be a Soil instance.")
+        if soil.units != self.units:
+            raise TypeError(
+                f"{what} is in {soil.units} units but the profile is in "
+                f"{self.units} units. Use geoeq.Soil with geoeq.SoilProfile, "
+                "and geoeq.us.Soil with geoeq.us.SoilProfile.")
 
     # ---------------------------------------------------------------
     # Introspection
@@ -117,21 +131,23 @@ class SoilProfile:
         z = float(z)
         if z < self.top or z > self.bottom:
             raise ValueError(
-                f"Depth {z} m is outside the profile "
+                f"Depth {z} {self._length_unit} is outside the profile "
                 f"({self.top}..{self.bottom}).")
         for L in self._layers:
             if L.top <= z <= L.bot:
                 return L.soil
-        raise ValueError(f"Depth {z} m not found in any layer.")
+        raise ValueError(f"Depth {z} {self._length_unit} not found in any layer.")
 
     def add_layer(self, top: float, bot: float, soil: Soil) -> None:
         """Append a layer at the bottom of the profile."""
         if not np.isclose(top, self.bottom):
             raise ValueError(
                 f"New layer must start at current bottom "
-                f"({self.bottom} m), got {top} m.")
+                f"({self.bottom} {self._length_unit}), got {top} "
+                f"{self._length_unit}.")
         if bot <= top:
             raise ValueError(f"bot ({bot}) must be > top ({top}).")
+        self._check_soil(soil, "The soil")
         self._layers.append(_Layer(float(top), float(bot), soil))
 
     # ---------------------------------------------------------------
@@ -155,15 +171,17 @@ class SoilProfile:
     def _sigma_at(self, z: float) -> float:
         if z < self.top:
             raise ValueError(
-                f"Depth {z} m is above profile top ({self.top} m).")
+                f"Depth {z} is above profile top ({self.top} "
+                f"{self._length_unit}).")
         if z > self.bottom + 1e-9:
             raise ValueError(
-                f"Depth {z} m is below profile bottom ({self.bottom} m).")
+                f"Depth {z} is below profile bottom ({self.bottom} "
+                f"{self._length_unit}).")
         zw = self.water_table
         sigma = 0.0
         # Surface flooding contribution.
         if zw < self.top:
-            sigma += GAMMA_WATER * (self.top - zw)
+            sigma += self._gamma_w * (self.top - zw)
         for L in self._layers:
             if z <= L.top:
                 break
@@ -183,7 +201,7 @@ class SoilProfile:
     ) -> Union[float, np.ndarray]:
         """Hydrostatic pore water pressure u at depth z (kPa)."""
         z_arr = np.atleast_1d(np.asarray(z, dtype=float))
-        u = GAMMA_WATER * np.maximum(0.0, z_arr - self.water_table)
+        u = self._gamma_w * np.maximum(0.0, z_arr - self.water_table)
         return float(u[0]) if np.isscalar(z) else u
 
     def effective_stress(
@@ -256,9 +274,10 @@ class SoilProfile:
         for L in self._layers[1:]:
             ax.axhline(L.top, color="0.7", linewidth=0.6)
 
-        ax.invert_yaxis()
-        ax.set_xlabel("Stress (kPa)")
-        ax.set_ylabel("Depth (m)")
+        if not ax.yaxis_inverted():  # a second profile on the same axes
+            ax.invert_yaxis()
+        ax.set_xlabel(f"Stress ({self._stress_unit})")
+        ax.set_ylabel(f"Depth ({self._length_unit})")
         ax.set_title("Stress profile")
         ax.grid(True, alpha=0.3)
         ax.legend(loc="lower right")
@@ -281,7 +300,7 @@ class SoilProfile:
 
     def __repr__(self) -> str:  # pragma: no cover -- cosmetic
         return (f"SoilProfile({self.n_layers} layers, "
-                f"{self.top}..{self.bottom} m, "
+                f"{self.top}..{self.bottom} {self._length_unit}, "
                 f"WT={self.water_table})")
 
 
@@ -295,7 +314,7 @@ def mesh(profile: SoilProfile, dz: float = 0.5) -> np.ndarray:
     return np.arange(profile.top, profile.bottom + dz / 2, dz)
 
 
-def log_plot(boreholes, save_as=None):  # pragma: no cover -- light stub
+def log_plot(boreholes, save_as=None):
     """Multi-borehole log plot.
 
     Parameters
@@ -308,6 +327,9 @@ def log_plot(boreholes, save_as=None):  # pragma: no cover -- light stub
     matplotlib.figure.Figure
     """
     import matplotlib.pyplot as plt
+    lengths = {p._length_unit for p in boreholes.values()}
+    if len(lengths) > 1:
+        raise ValueError("The boreholes mix SI and US profiles.")
     fig, axes = plt.subplots(1, len(boreholes), figsize=(3 * len(boreholes), 8),
                              sharey=True)
     if len(boreholes) == 1:
@@ -321,8 +343,8 @@ def log_plot(boreholes, save_as=None):  # pragma: no cover -- light stub
         ax.set_xlim(0, 1)
         ax.set_xticks([])
         ax.set_title(name)
-        ax.invert_yaxis()
-    axes[0].set_ylabel("Depth (m)")
+    axes[0].invert_yaxis()  # once: the axes share it
+    axes[0].set_ylabel(f"Depth ({lengths.pop()})")
     if save_as:
         fig.savefig(save_as, dpi=300, bbox_inches="tight")
     return fig

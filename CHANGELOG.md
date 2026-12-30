@@ -7,7 +7,230 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ---
 
-## [Unreleased]
+## [0.2.0] - 2026-12-29
+
+This release corrects many formulas and adds US customary units. **Some
+results from 0.1.x were unsafe.** If you used one of the functions listed
+under "Fixed", repeat the calculation.
+
+### Changed calls
+
+These raise an error or need a new input where they used to return a number:
+
+- `lefranc_test` needs the cavity length `L`; `H` is only the head.
+- `permeability_plot` returns `k` only with the specimen size (`A`, or `a`,
+  `L` and `A`). The fitted slope is in `slope`; without the size `k` is None.
+- `oedometer` and `preconsolidation` take the readings in test order.
+- `Ka` and `Kp`: `method="rankine"` (the default) rejects `delta` and `alpha`.
+- `cv` rejects readings that end too early, `proctor` a peak outside the
+  data, `preconsolidation` a curve without a bend, `settlement_schmertmann`
+  layers that do not cover the influence depth, `density(mass, volume)` any
+  kind but bulk, `wall_bearing` an eccentricity of B/2 or more, and
+  `direct_shear`, `triaxial` and `mohr_circle` a falling envelope.
+- `pile_skin_friction`: `"alpha"` needs `sigma_v_eff` (or your own `alpha`),
+  `"lambda"` needs the embedded length `L` (or `layer_thicknesses`).
+- `pile_end_bearing(method="meyerhof")` takes phi from 20 to 45 degrees only.
+- `hiley` needs `pile_weight` and `restitution`.
+- `beta_integrity` is now the beta method and takes `force_down`, `force_up`
+  and `shaft_resistance`. The old length ratio is `pile_length_ratio`.
+- `K0` with an `OCR` other than 1 needs `method="mayne"`.
+- `spt_su(method="stroud")` needs `PI`; `spt_friction_angle(method="kulhawy")`
+  needs `sigma_v`, and N60 without overburden correction.
+- `pmt_bearing` needs `soil`, and `B` when `De` is given. `pmt_parameters`
+  rejects falling pressures (leave out unload-reload loops).
+- `classify_aashto` needs `passing_40` for soils with at most 25 % fines and
+  PI up to 6, unless the other values leave only one group.
+- `process_combined_data` now scales the hydrometer part to the whole sample.
+  Do not scale it yourself any more.
+- `compression_index(method="rendon")` needs `e0` and `Gs`; `0.01 wn` is now
+  `method="koppula"`.
+- `cbr_test`, `field_cbr_test`: nan at 5.08 mm, or an error at 2.54 mm, when
+  the readings end before.
+- `CPT.from_gef`, `CPT.from_ags`: always kPa. Unknown units, missing columns
+  and unreadable rows raise an error, and so does an AGS file with several
+  soundings unless you give `loca_id`.
+- `method="vucetic_dobry"` ends at 1 % strain, like the chart.
+- `classify_uscs` needs `LL` and `PL` from 5 % fines on, not only above 12 %.
+  Give 0 for both if the fines are non-plastic.
+- `cpt_sbt` raises an error for a single reading it cannot classify. In an
+  array the zone and the description of such a reading are None.
+- `cpt_normalize` raises an error for a single `qt` that does not exceed
+  `sigma_v`, and gives nan for it in an array.
+- `bearing_capacity(method="terzaghi")` rejects an inclined load, which it
+  used to ignore, and every method rejects a negative inclination.
+
+### New warnings
+
+These still give a number, but it can be on the unsafe side:
+
+- `bearing_capacity(method="terzaghi")` for a rectangle: only the factors for
+  a square exist.
+- `"hansen"` and `"vesic"` with an inclined load: Meyerhof's inclination
+  factors are used.
+- `magnitude_scaling_factor(method="boulanger_idriss_2014")` below Mw 7.5:
+  the limit of 1.8 is for dense sand.
+- `depth_reduction` below 30 m (Liao and Whitman) or 34 m (Idriss).
+- `pile_settlement` without `Cp`: 0.03 is for driven piles, not bored ones.
+
+### Fixed — recheck earlier results from these functions
+
+Unsafe before (capacity or safety was overestimated):
+
+- `pile_end_bearing`: used the bearing factor of a shallow footing without a
+  limit (2.7 times too high for phi = 35 at 400 kPa). It now uses Meyerhof's
+  table for piles with his limiting tip resistance.
+- `pile_skin_friction`: `"lambda"` was 0.3 for every length (2.2 times too
+  high at 30 m); `"alpha"` depended on Su only and now follows API RP 2A with
+  Su / sigma'_v. `layer_thicknesses` was ignored.
+- `hiley`: left out the energy lost in the impact (1.46 times too high in one
+  case).
+- `K0`: ignored `OCR` with the default method.
+- `spt_su(method="stroud")`: the factor rose with plasticity; it falls (about
+  1.4 times too high for PI = 50).
+- `spt_friction_angle`: `"hatanaka"`, the default, lacked the conversion to
+  60 % energy (40.0 instead of 37.5 degrees at N = 20).
+- `spt_n160`: CN was capped at 2.0; now 1.7, or your own `cn_max`.
+- `pmt_parameters`: fitted the whole curve instead of the elastic part, and
+  the limit pressure ignored the volume needed to reach the borehole wall.
+- `pmt_bearing`: used the same factor for every soil and depth. It now follows
+  Fascicule 62-V.
+- `pmt_su`: divided by 5.5 for every clay (about 1.7 times too high in stiff
+  clay). `method="menard"` still does.
+- `pmt_settlement`: added the 10 to 20 % for footings with little embedment
+  (`De`). The table of alpha in `pmt_modulus` was wrong.
+- `damping_ratio`: a straight line in G/Gmax instead of Darendeli's equation
+  (1.1 to 1.7 times too much damping). `N_cycles` was ignored.
+- `modulus_reduction`, `damping_ratio` with `method="vucetic_dobry"`: a rough
+  curve instead of the published chart.
+- `cpt_sbt`: gaps and readings with Qt below zero came out as zone 7,
+  "Gravelly sand to dense sand".
+- `cpt_normalize`: a cone resistance below the overburden stress was changed
+  without notice, so such readings came out as organic soil.
+- `cpt_sbt_plot`: five of the six zone names stood in the wrong zone, so a
+  clay could be read as a silt mixture.
+- `classify_uscs`: with 5 to 12 % fines and no `LL` and `PL`, the fines were
+  taken as silt.
+- `bearing_capacity`: with B > L the long side was used in the width and
+  depth terms (up to 40 % too high). The shorter side is now the width.
+- `earth_pressure` with cohesion: the tension zone was subtracted from the
+  active force, which could even become negative. It now counts as zero.
+- `settlement_primary(kind="OC")`: used Cr beyond the preconsolidation
+  pressure (23.5 mm instead of 93.7 mm in one case). `"OC_below"` and
+  `"OC_cross"` always raised an error.
+- `settlement_immediate`: a flexible rectangle was treated as a square. Give
+  `L` (centre factor 1.12 at L/B = 1, 2.10 at 5, 2.54 at 10).
+- `settlement_schmertmann`: soil missing from `layers` was left out silently.
+- `direct_shear`, `triaxial`, `mohr_circle`: a negative cohesion was set to 0
+  without fitting again, which left phi too high (35.0 instead of 29.7
+  degrees in one case).
+- `oedometer`, `preconsolidation`: unloading steps were mixed into the
+  loading curve (pc 1301 kPa instead of about 200 kPa in one case).
+- `preconsolidation`: the curvature came from an interpolation with jumps in
+  it. It now comes from a smooth fit.
+- `liquefaction_chart`: the *safe* side was shaded as the liquefaction zone,
+  and `Mw` only changed the title.
+- `fhwa_5_percent`: returned the first load when the readings started beyond
+  the 5 % settlement; now nan.
+- `sheet_pile`: embedment was far too short (1.84 m instead of 4.81 m
+  design depth for H = 4 m, phi = 30). It now solves the moment balance
+  about the toe, and uses `c`, `gamma_sub` and `water_table`, which were
+  ignored.
+- `taylor_stability`: the safety factor *rose* with slope angle and was
+  about twice too high for a vertical cut in clay. `m` now comes from
+  Taylor's table. `FS` is infinite when beta <= phi.
+- `bearing_capacity`: `water_table` was ignored. `"at_base"` and
+  `"above_base"` now subtract the unit weight of water, so give saturated
+  unit weights with them. Unknown values raise `ValueError`.
+- `bearing_inclination_factors`: `i_gamma` grew again for loads steeper than
+  phi; it is now 0 there.
+- `boussinesq_rect(position="edge")`: returned the short-edge midpoint
+  instead of the long-edge one, where the stress is higher.
+- `pmt_settlement`: Ménard shape factors were wrong for squares and strips
+  (strip settlement 14 % too low in the usual case). Unknown shapes raise
+  `ValueError`.
+- `pile_settlement`: the tip and shaft terms now follow Vesic. `qp_ult` was
+  ignored and is now required.
+
+Other corrections:
+
+- `CPT.from_gef`, `CPT.from_ags`: MPa was passed on as kPa, and real files
+  gave NaN or zeros because the columns were not found. `read_gef` lost every
+  row that ended in `!`, and applied one column's void value to all.
+- `classify_aashto`: clean fine sand came out as A-1-a instead of A-3, the
+  No. 10 and No. 40 limits were missing, and a negative group index part was
+  dropped.
+- `hydro_ana`: temperature correction from the published table; a decimal
+  temperature was cut off when the readings were whole numbers.
+- `cbr_test`, `field_cbr_test`: added the zero correction, use `area`, and no
+  longer extrapolate. The standard loads were 0.8 % low.
+- `compression_index(method="rendon")`: was another author's formula.
+- `spt_friction_angle(method="peck")`: 1.1 degrees too low.
+- `classify_uscs`, `classify_aashto`: rounding noise could change the group
+  of a soil exactly on a limit, such as 5 % fines or PI = 7.
+- `log_plot`: the depth axis was upside down for an even number of boreholes,
+  and in `SoilProfile.plot` for a second profile on the same axes.
+- `hansen_80`: plotted sqrt(s/Q) instead of sqrt(s)/Q (32 kN for a 1000 kN
+  pile).
+- `lefranc_test`: used the head as the cavity length; `method` was ignored.
+- `cv`: neither method followed its construction (up to 54 % off). They now
+  use Casagrande's and Taylor's, and return `d0` with `d100` or `d90`.
+- `davisson`: sorted the readings by load, which scrambled tests with a
+  falling load after the peak.
+- `Ka`, `Kp`: the docstring had the sign of `alpha` the wrong way round.
+  Positive means that the top leans away from the backfill.
+- `settlement_primary`: the docstring offered the drainage path as `H`; it is
+  the full layer thickness.
+- `westergaard_point`: stresses were twice too high.
+- `gmax_hardin`: results were 4 to 22 times too low.
+- `dcp_cbr(method="webster")`: wrong coefficients (5.4 % instead of 22 % at
+  10 mm/blow).
+- `depth_reduction(method="cetin_2004")`: gave negative values. It now
+  requires `amax` and `Vs12`.
+- `compression_index("nagaraj")`: uses `LL` instead of `e0`.
+- `earth_pressure`: `h_point` was measured from the top, not the base, and
+  left out the water force. Soil below the water table now uses its
+  submerged unit weight.
+- `K0(method="alpan")`: used phi where the plasticity index belongs; needs
+  the new argument `PI`.
+- `cpt_modulus`: for Ic > 2.2, Qt was normalised by total stress. It now
+  requires the new argument `sigma_v_eff`.
+- `settlement_schmertmann`: the strain-influence diagram is integrated
+  exactly. A single layer used to give about 30 % too much settlement.
+- `classify_uscs`: soils below the A-line were called CL-ML instead of ML,
+  and CL-ML soils were called CL. Silty, clayey sands and gravels now give
+  SC-SM and GC-GM.
+
+Thanks to Mikhail Nezhinsky for reporting Westergaard, Hardin,
+DCP, Cetin, Ménard, Vesic, Nagaraj and the rectangle edge in
+[issue 5](https://github.com/geoeq/geoeq/issues/5).
+
+### Added
+
+- `geoeq.us`: the functions in US customary units (ft, lb, psf, pcf, kip),
+  with `us.Soil`, `us.SoilProfile`, `us.units(name)` and `us.convert(...)`.
+  Requested in [discussion 3](https://github.com/geoeq/geoeq/discussions/3).
+- `classify_usda` and `texture_triangle`: USDA soil texture.
+- `bearing_capacity` also returns the inclination factors.
+- `tests/test_independent_checks.py`: checks against equilibrium, numerical
+  integration, separate derivations and hand calculations.
+- The docstring examples are now tested; 27 of them did not give the
+  result they showed.
+- Tests on GitHub for Python 3.9 to 3.13, a contributing guide and a form for
+  reporting wrong results.
+
+### Known limits
+
+- `spt_modulus` for clays uses constants that could not be traced to their
+  source. `pile_end_bearing(method="vesic")` is not Vesic's full formula and
+  is far on the safe side.
+- `settlement_immediate` has no length factor for rigid rectangles, and
+  `settlement_schmertmann` does not interpolate between square and strip.
+- `classify_usda` can pick the neighbouring class at exactly 20 % or 27 %
+  clay.
+- `preconsolidation` is a graphical estimate and tends to read high.
+- The examples in the PDF handbook have not all been recalculated.
+
+### Planned
 
 - Improved Schmertmann settlement chart-based Iz reading
 - Bishop's rigorous (non-simplified) method

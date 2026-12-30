@@ -31,8 +31,11 @@ References
 
 from __future__ import annotations
 
+import warnings
+
 import numpy as np
 
+from geoeq.core.constants import GAMMA_WATER
 from geoeq.core.validation import check_positive, check_non_negative, check_range
 
 
@@ -173,6 +176,13 @@ def bearing_inclination_factors(beta: float, phi: float, c: float = 0.0,
     """Inclination factors ic, iq, i_gamma for load inclined beta degrees
     from vertical.
 
+        ic = iq = (1 - beta/90)^2
+        i_gamma = (1 - beta/phi)^2,  and 0 once beta >= phi
+
+    These are Meyerhof's factors. Hansen and Vesic have their own, which are
+    not implemented: with ``method='hansen'`` or ``'vesic'`` you still get
+    Meyerhof's, and a warning if the load is inclined.
+
     Reference
     ---------
     Das (2014) Table 4.3; Hansen (1970).
@@ -180,18 +190,31 @@ def bearing_inclination_factors(beta: float, phi: float, c: float = 0.0,
     check_non_negative(beta, "beta")
     check_range(beta, "beta", 0, 90)
     method = method.lower()
-    if method == "meyerhof":
-        ic = iq = (1 - beta / 90) ** 2
-        i_gamma = (1 - beta / phi) ** 2 if phi > 0 else 1.0
-    else:
-        ic = iq = (1 - beta / 90) ** 2
-        i_gamma = (1 - beta / phi) ** 2 if phi > 0 else 1.0
+    if beta > 0 and method in ("hansen", "vesic"):
+        warnings.warn(
+            f"The inclination factors of the '{method}' method are not "
+            "implemented; Meyerhof's are used. At 20 degrees they give a "
+            "bearing capacity 20 to 40 % higher than the method's own.",
+            UserWarning, stacklevel=2)
+    ic = iq = (1 - beta / 90) ** 2
+    # The square must not grow again once the load is steeper than phi.
+    i_gamma = max(0.0, 1 - beta / phi) ** 2 if phi > 0 else 1.0
     return {"ic": float(ic), "iq": float(iq), "i_gamma": float(i_gamma)}
 
 
 # -----------------------------------------------------------------
 # Ultimate bearing capacity
 # -----------------------------------------------------------------
+def _submerged(gamma: float, name: str) -> float:
+    """Buoyant unit weight from a saturated one."""
+    if gamma <= GAMMA_WATER:
+        raise ValueError(
+            f"{name}={gamma} must be the saturated unit weight (> "
+            f"{GAMMA_WATER} kN/m^3) when a water table is given; gamma_w is "
+            "subtracted internally.")
+    return gamma - GAMMA_WATER
+
+
 def bearing_capacity(
     c: float, gamma: float, Df: float, B: float, phi: float,
     L: float = None, method: str = "meyerhof",
@@ -206,9 +229,10 @@ def bearing_capacity(
     c : float
         Effective cohesion (kPa). Use Su for undrained (phi = 0) analysis.
     gamma : float
-        Effective unit weight of soil *below* the footing (kN/m^3).
-        Use gamma' = gamma_sat - gamma_w if the water table is at the
-        base of the footing.
+        Unit weight of soil *below* the footing (kN/m^3). With
+        ``water_table='deep'`` it is used exactly as given. With
+        'at_base' or 'above_base' give the *saturated* unit weight: the
+        function subtracts gamma_w itself.
     Df : float
         Depth of embedment (m).
     B : float
@@ -216,18 +240,26 @@ def bearing_capacity(
     phi : float
         Effective friction angle (degrees).
     L : float, optional
-        Footing length (m). ``None`` -> strip footing (B/L -> 0).
+        Footing length (m). ``None`` -> strip footing (B/L -> 0). The
+        shorter of ``B`` and ``L`` is always used as the width.
     method : str
         'terzaghi' | 'meyerhof' | 'hansen' | 'vesic'.
     shape, depth : bool
-        Whether to apply shape/depth corrections. Terzaghi ignores both.
+        Whether to apply shape/depth corrections. Terzaghi ignores both
+        and always uses his factors for a strip or a square; a rectangle
+        gets those for a square, with a warning.
     inclination : float
-        Load inclination from vertical (deg). Default 0.
+        Load inclination from vertical (deg). Default 0. Not available for
+        'terzaghi', which has no inclination factors. For 'hansen' and
+        'vesic' see ``bearing_inclination_factors``.
     gamma_above : float
-        Effective unit weight above the footing (kN/m^3). Default = gamma.
+        Unit weight above the footing (kN/m^3), on the same basis as
+        ``gamma``. Default = gamma.
     water_table : str
-        'deep' (no correction) | 'at_base' (gamma below = gamma') |
-        'above_base' (full submergence -- conservative).
+        'deep' (no correction) |
+        'at_base' (gamma - gamma_w below the footing) |
+        'above_base' (water at ground surface: gamma - gamma_w both above
+        and below the footing -- conservative).
 
     Returns
     -------
@@ -241,13 +273,31 @@ def bearing_capacity(
     check_non_negative(Df, "Df")
     check_non_negative(c, "c")
     check_positive(gamma, "gamma")
+    if L is not None:
+        check_positive(L, "L")
+        B, L = min(B, L), max(B, L)
     if gamma_above is None:
         gamma_above = gamma
+    check_positive(gamma_above, "gamma_above")
+
+    water_table = water_table.lower()
+    if water_table not in ("deep", "at_base", "above_base"):
+        raise ValueError(
+            "water_table must be 'deep', 'at_base', or 'above_base'.")
+    if water_table != "deep":
+        gamma = _submerged(gamma, "gamma")
+        if water_table == "above_base":
+            gamma_above = _submerged(gamma_above, "gamma_above")
 
     factors = bearing_factors(phi, method=method)
     Nc, Nq, Ng = factors["Nc"], factors["Nq"], factors["Ngamma"]
 
+    check_range(inclination, "inclination", 0, 90)
     if method == "terzaghi":
+        if inclination > 0:
+            raise ValueError(
+                "Terzaghi's method has no inclination factors. Use "
+                "method='meyerhof' for an inclined load.")
         # Apply Terzaghi's shape multipliers for square/circle (Das Eq. 4.6-4.7).
         if L is not None and np.isclose(L, B):
             # Square
@@ -255,7 +305,12 @@ def bearing_capacity(
         elif L is None or L > 10 * B:
             sc_, sg_ = 1.0, 1.0
         else:
-            sc_, sg_ = 1.3, 0.8  # treat near-square as square; conservative
+            sc_, sg_ = 1.3, 0.8
+            warnings.warn(
+                "Terzaghi's shape factors are for a square. For a rectangle "
+                "they overestimate the cohesion term, by up to 30 % as L/B "
+                "grows. Leave out L for a strip, or use another method.",
+                UserWarning, stacklevel=2)
         q = gamma_above * Df
         q_u = c * Nc * sc_ + q * Nq + 0.5 * gamma * B * Ng * sg_
         return {
@@ -288,6 +343,7 @@ def bearing_capacity(
         "Nc": Nc, "Nq": Nq, "Ngamma": Ng,
         "sc": sc, "sq": sq, "s_gamma": sg,
         "dc": dc, "dq": dq, "d_gamma": dg,
+        "ic": ic, "iq": iq, "i_gamma": ig,
         "method": method,
     }
 

@@ -284,7 +284,7 @@ def plt_settlement_correction(
     >>> from geoeq.site.plt_test import plt_settlement_correction
     >>> round(plt_settlement_correction(s_plate=5.0, B_plate=0.3,
     ...       B_foundation=2.0, soil_type='sand'), 1)
-    17.7
+    15.1
     """
     check_non_negative(s_plate, "s_plate")
     check_positive(B_plate, "B_plate")
@@ -345,7 +345,7 @@ def plt_elastic_modulus(
     --------
     >>> from geoeq.site.plt_test import plt_elastic_modulus
     >>> round(plt_elastic_modulus(200, 5.0, plate_diameter=0.3), 0)
-    8658.0
+    8627.0
     """
     check_positive(pressure, "pressure")
     check_positive(settlement, "settlement")

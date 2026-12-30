@@ -31,19 +31,19 @@ class TestCBRTest:
 
     def test_known_cbr_at_2_54(self):
         # load at 2.54mm = 4.2 kN
-        # CBR = 4.2 / 13.24 * 100 = 31.72%
+        # CBR = 4.2 / 13.34 * 100 = 31.47%
         pen = [0, 2.54, 5.08]
         load = [0, 4.2, 7.8]
         res = cbr_test(pen, load)
-        assert res["CBR_2_54"] == pytest.approx(31.72, rel=0.01)
+        assert res["CBR_2_54"] == pytest.approx(31.47, abs=0.02)
 
     def test_known_cbr_at_5_08(self):
         # load at 5.08mm = 7.8 kN
-        # CBR = 7.8 / 19.96 * 100 = 39.08%
+        # CBR = 7.8 / 20.02 * 100 = 38.97%
         pen = [0, 2.54, 5.08]
         load = [0, 4.2, 7.8]
         res = cbr_test(pen, load)
-        assert res["CBR_5_08"] == pytest.approx(39.08, rel=0.01)
+        assert res["CBR_5_08"] == pytest.approx(38.97, abs=0.02)
 
     def test_cbr_is_max(self):
         pen = [0, 2.54, 5.08]

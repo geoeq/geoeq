@@ -35,7 +35,7 @@ _USCS_NAMES = {
     "GW-GC": "Well-graded gravel with clay",
     "GP-GM": "Poorly graded gravel with silt",
     "GP-GC": "Poorly graded gravel with clay",
-    "GM-GC": "Silty, clayey gravel",
+    "GC-GM": "Silty, clayey gravel",
     "SW": "Well-graded sand",
     "SP": "Poorly graded sand",
     "SM": "Silty sand",
@@ -44,7 +44,7 @@ _USCS_NAMES = {
     "SW-SC": "Well-graded sand with clay",
     "SP-SM": "Poorly graded sand with silt",
     "SP-SC": "Poorly graded sand with clay",
-    "SM-SC": "Silty, clayey sand",
+    "SC-SM": "Silty, clayey sand",
     "CL": "Lean clay",
     "ML": "Silt",
     "OL": "Organic clay / organic silt",
@@ -61,10 +61,30 @@ def _a_line(LL):
     return 0.73 * (LL - 20.0)
 
 
+def _exact(value):
+    """Remove the rounding noise of a sum, so limits like 5 % or PI = 7 hold."""
+    return round(value, 6)
+
+
+def _on_or_above_a_line(LL, PL):
+    return _exact(LL - PL - _a_line(LL)) >= 0
+
+
+def _fines_group(LL, PL):
+    """Plasticity group of the fines (ASTM D2487).
+
+    'C'  -- clayey: PI > 7 and on or above the A-line
+    'CM' -- silty clay: 4 <= PI <= 7 and on or above the A-line
+    'M'  -- silty: PI < 4 or below the A-line
+    """
+    PI = _exact(LL - PL)
+    if PI < 4 or not _on_or_above_a_line(LL, PL):
+        return "M"
+    return "C" if PI > 7 else "CM"
+
+
 def _classify_coarse(gravel, sand, fines, LL, PL, Cu, Cc):
     """Classify coarse-grained soil (fines < 50%)."""
-    PI = (LL - PL) if (LL is not None and PL is not None) else None
-
     if gravel > sand:
         prefix = "G"
     else:
@@ -87,13 +107,10 @@ def _classify_coarse(gravel, sand, fines, LL, PL, Cu, Cc):
             raise ValueError(
                 "LL and PL are required when fines > 12%."
             )
-        a_val = _a_line(LL)
-        if PI >= 4 and PI >= a_val:
-            return prefix + "C"
-        elif PI < 4 or PI < a_val:
-            return prefix + "M"
-        else:
-            return prefix + "M"
+        group = _fines_group(LL, PL)
+        if group == "CM":
+            return f"{prefix}C-{prefix}M"
+        return prefix + group
 
     else:
         # 5 <= fines <= 12  → dual symbol
@@ -107,16 +124,14 @@ def _classify_coarse(gravel, sand, fines, LL, PL, Cu, Cc):
             well = (Cu >= 6) and (1 <= Cc <= 3)
         grade = "W" if well else "P"
 
-        if LL is not None and PL is not None:
-            a_val = _a_line(LL)
-            if PI >= 4 and PI >= a_val:
-                fine_sym = "C"
-            elif PI < 4 or PI < a_val:
-                fine_sym = "M"
-            else:
-                fine_sym = "M"
-        else:
-            fine_sym = "M"
+        if LL is None or PL is None:
+            raise ValueError(
+                "LL and PL are required when 5% <= fines <= 12%, to tell "
+                "silty from clayey fines. For non-plastic fines give "
+                "LL=0, PL=0."
+            )
+        # ASTM groups CL-ML fines with clay here (e.g. SW-SC).
+        fine_sym = "M" if _fines_group(LL, PL) == "M" else "C"
 
         return f"{prefix}{grade}-{prefix}{fine_sym}"
 
@@ -125,22 +140,15 @@ def _classify_fine(LL, PL, organic=False):
     """Classify fine-grained soil (fines >= 50%)."""
     if LL is None or PL is None:
         raise ValueError("LL and PL are required for fine-grained classification.")
-    PI = LL - PL
-    a_val = _a_line(LL)
 
     if LL < 50:
         if organic:
             return "OL"
-        if PI >= 4 and PI >= a_val:
-            return "CL"
-        elif PI < 4 and PI < a_val:
-            return "ML"
-        else:
-            return "CL-ML"
+        return {"C": "CL", "CM": "CL-ML", "M": "ML"}[_fines_group(LL, PL)]
     else:
         if organic:
             return "OH"
-        if PI >= a_val:
+        if _on_or_above_a_line(LL, PL):
             return "CH"
         else:
             return "MH"
@@ -163,9 +171,10 @@ def classify_uscs(
     Parameters
     ----------
     LL : float, optional
-        Liquid limit (%).
+        Liquid limit (%).  Required when fines are 5 % or more.
     PL : float, optional
-        Plastic limit (%).
+        Plastic limit (%).  Required when fines are 5 % or more.  For
+        non-plastic fines give ``LL=0, PL=0``.
     gravel : float, optional
         Gravel fraction (% retained on No. 4 / 4.75 mm sieve). Default 0.
     sand : float, optional
@@ -175,9 +184,9 @@ def classify_uscs(
         Fines content (% passing No. 200).  If not given, computed as
         ``100 - gravel - sand``.
     Cu : float, optional
-        Uniformity coefficient.  Required when fines < 12 %.
+        Uniformity coefficient.  Required when fines are 12 % or less.
     Cc : float, optional
-        Coefficient of curvature.  Required when fines < 12 %.
+        Coefficient of curvature.  Required when fines are 12 % or less.
     organic : bool, optional
         ``True`` if oven-dried LL is < 75% of non-dried LL (organic soil
         indicator per ASTM D2487). Default ``False``.
@@ -207,7 +216,7 @@ def classify_uscs(
 
     Well-graded sand:
 
-    >>> classify_uscs(gravel=5, sand=90, fines=5, Cu=8, Cc=2)
+    >>> classify_uscs(gravel=5, sand=91, fines=4, Cu=8, Cc=2)
     {'symbol': 'SW', 'name': 'Well-graded sand'}
 
     Fat clay:
@@ -230,10 +239,7 @@ def classify_uscs(
             f"(gravel={gravel}, sand={sand}, fines={fines})."
         )
 
-    if LL is not None and PL is not None:
-        PI = LL - PL
-    else:
-        PI = None
+    fines = _exact(fines)
 
     if fines >= 50:
         symbol = _classify_fine(LL, PL, organic=organic)
@@ -248,21 +254,61 @@ def classify_uscs(
 # AASHTO Classification  (AASHTO M145)
 # -------------------------------------------------------------------
 
-def _group_index(LL, PL, fines):
-    """Compute AASHTO Group Index: GI = (F-35)[0.2+0.005(LL-40)] + 0.01(F-15)(PI-10)."""
-    PI = LL - PL
-    F = fines
+def _group_index(LL, PL, fines, group):
+    """AASHTO group index, a whole number of 0 or more.
 
-    a = max(F - 35, 0)
-    b = max(LL - 40, 0)
-    c = max(F - 15, 0)
-    d = max(PI - 10, 0)
+    GI = (F-35)[0.2+0.005(LL-40)] + 0.01(F-15)(PI-10). The two parts keep
+    their sign; only a negative total is reported as 0. A-2-6 and A-2-7 use
+    the second part alone, and the other granular groups have none.
+    """
+    if group.startswith(("A-1", "A-3")) or group in ("A-2-4", "A-2-5"):
+        return 0
+    GI = 0.01 * (fines - 15) * (LL - PL - 10)
+    if not group.startswith("A-2"):
+        GI += (fines - 35) * (0.2 + 0.005 * (LL - 40))
+    return max(0, int(np.floor(_exact(GI) + 0.5)))
 
-    GI = a * (0.2 + 0.005 * b) + 0.01 * c * d
-    return max(0, round(GI))
+
+def _aashto_granular(LL, PI, p10, p40, fines):
+    """Group of a soil with at most 35 % fines, tried from left to right."""
+    if fines <= 25 and PI <= 6:
+        # A-1, A-3 and A-2-4 differ in what passes No. 40.
+        if p40 is None and p10 is not None:
+            # It lies between the fines and what passes No. 10.
+            lowest = _aashto_granular(LL, PI, p10, fines, fines)
+            if lowest == _aashto_granular(LL, PI, p10, p10, fines):
+                return lowest
+        if p40 is None:
+            raise ValueError(
+                "passing_40 (% passing the No. 40 sieve) is needed to tell "
+                "A-1, A-3 and A-2 apart when fines <= 25 and PI <= 6.")
+        if fines <= 15 and p40 <= 30:
+            if p10 is None:
+                raise ValueError(
+                    "gravel (% retained on No. 10) and sand are needed to "
+                    "tell A-1-a from A-1-b.")
+            if p10 <= 50:
+                return "A-1-a"
+        if p40 <= 50:
+            return "A-1-b"
+        if fines <= 10 and PI == 0:
+            return "A-3"
+    if PI <= 10:
+        return "A-2-4" if LL <= 40 else "A-2-5"
+    return "A-2-6" if LL <= 40 else "A-2-7"
 
 
-def classify_aashto(LL, PL, gravel=0.0, sand=0.0, fines=None):
+_AASHTO_NAMES = {
+    "A-1": "Stone fragments, gravel, and sand",
+    "A-2": "Silty or clayey gravel and sand",
+    "A-3": "Fine sand",
+    "A-4": "Silty soils", "A-5": "Silty soils",
+    "A-6": "Clayey soils", "A-7": "Clayey soils",
+}
+
+
+def classify_aashto(LL, PL, gravel=0.0, sand=0.0, fines=None,
+                    passing_40=None):
     r"""Classify a soil using the AASHTO system (M145).
 
     Follows the left-to-right elimination procedure of Das (2021),
@@ -273,7 +319,7 @@ def classify_aashto(LL, PL, gravel=0.0, sand=0.0, fines=None):
     LL : float
         Liquid limit (%).
     PL : float
-        Plastic limit (%).
+        Plastic limit (%). For a non-plastic soil give ``LL=0, PL=0``.
     gravel : float, optional
         % retained on No. 10 (2.0 mm) sieve.  Default 0.
     sand : float, optional
@@ -281,6 +327,10 @@ def classify_aashto(LL, PL, gravel=0.0, sand=0.0, fines=None):
     fines : float, optional
         % passing No. 200.  If not given, computed as
         ``100 - gravel - sand``.
+    passing_40 : float, optional
+        % passing the No. 40 (0.425 mm) sieve.  Required when fines are at
+        most 25 % and PI at most 6, where A-1, A-3 and A-2-4 depend on it,
+        unless the other values leave only one group.
 
     Returns
     -------
@@ -290,7 +340,7 @@ def classify_aashto(LL, PL, gravel=0.0, sand=0.0, fines=None):
     Raises
     ------
     ValueError
-        If LL or PL is missing.
+        If LL or PL is missing, or a sieve value that decides the group.
 
     References
     ----------
@@ -304,7 +354,9 @@ def classify_aashto(LL, PL, gravel=0.0, sand=0.0, fines=None):
     --------
     >>> from geoeq.soil.classification import classify_aashto
     >>> classify_aashto(LL=45, PL=22, fines=60)
-    {'group': 'A-7-6', 'group_index': 13, 'description': 'Clayey soils'}
+    {'group': 'A-7-6', 'group_index': 11, 'description': 'Clayey soils'}
+    >>> classify_aashto(LL=0, PL=0, sand=95, fines=5, passing_40=80)['group']
+    'A-3'
     """
     if LL is None or PL is None:
         raise ValueError("LL and PL are required for AASHTO classification.")
@@ -317,51 +369,28 @@ def classify_aashto(LL, PL, gravel=0.0, sand=0.0, fines=None):
         fines = 100.0 - gravel - sand
     else:
         fines = float(fines)
+    # With only the fines given, nothing is known about the No. 10 sieve.
+    p10 = 100.0 - gravel if abs(gravel + sand + fines - 100) <= 1 else None
+    if passing_40 is not None and not (
+            fines <= passing_40 <= (100.0 if p10 is None else p10 + 1)):
+        raise ValueError(
+            "passing_40 must lie between the fines and the part passing "
+            "No. 10.")
 
-    PI = LL - PL
-    GI = _group_index(LL, PL, fines)
-
-    # Granular materials (fines <= 35%)
+    fines = _exact(fines)
+    PI = _exact(LL - PL)
     if fines <= 35:
-        if fines <= 15 and LL <= 40 and PI <= 6:
-            return {"group": "A-1-a", "group_index": 0,
-                    "description": "Stone fragments, gravel, and sand"}
-        if fines <= 25 and LL <= 40 and PI <= 6:
-            return {"group": "A-1-b", "group_index": 0,
-                    "description": "Stone fragments, gravel, and sand"}
-        if fines <= 10 and PI == 0:
-            return {"group": "A-3", "group_index": 0,
-                    "description": "Fine sand"}
-        if fines <= 35 and LL <= 40 and PI <= 10:
-            return {"group": "A-2-4", "group_index": GI,
-                    "description": "Silty or clayey gravel and sand"}
-        if fines <= 35 and LL > 40 and PI <= 10:
-            return {"group": "A-2-5", "group_index": GI,
-                    "description": "Silty or clayey gravel and sand"}
-        if fines <= 35 and LL <= 40 and PI > 10:
-            return {"group": "A-2-6", "group_index": GI,
-                    "description": "Silty or clayey gravel and sand"}
-        if fines <= 35 and LL > 40 and PI > 10:
-            return {"group": "A-2-7", "group_index": GI,
-                    "description": "Silty or clayey gravel and sand"}
-
-    # Silt-clay materials (fines > 35%)
-    if LL <= 40 and PI <= 10:
-        return {"group": "A-4", "group_index": GI,
-                "description": "Silty soils"}
-    if LL > 40 and PI <= 10:
-        return {"group": "A-5", "group_index": GI,
-                "description": "Silty soils"}
-    if LL <= 40 and PI > 10:
-        return {"group": "A-6", "group_index": GI,
-                "description": "Clayey soils"}
-    # A-7
-    if PI <= (LL - 30):
-        return {"group": "A-7-5", "group_index": GI,
-                "description": "Clayey soils"}
+        group = _aashto_granular(LL, PI, p10, passing_40, fines)
+    elif PI <= 10:
+        group = "A-4" if LL <= 40 else "A-5"
+    elif LL <= 40:
+        group = "A-6"
     else:
-        return {"group": "A-7-6", "group_index": GI,
-                "description": "Clayey soils"}
+        group = "A-7-5" if PI <= _exact(LL - 30) else "A-7-6"
+
+    return {"group": group,
+            "group_index": _group_index(LL, PL, fines, group),
+            "description": _AASHTO_NAMES[group[:3]]}
 
 
 # -------------------------------------------------------------------

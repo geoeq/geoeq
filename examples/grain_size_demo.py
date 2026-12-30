@@ -27,12 +27,13 @@ def run_demo():
     
     h_results = sp.hydro_ana(h_readings, h_times, h_temp, Gs=h_gs, Ws=h_ws)
     
-    # SCALE hydrometer P to be relative to TOTAL sample (25% was passing #200)
+    # 3. Combine Data. This also scales the hydrometer percentages to the
+    #    total sample (25% was passing #200).
+    combined = sp.process_combined_data(sieve_data=s_results, hydro_data=h_results)
+
+    # For the plot of the two separate curves, scale them the same way.
     f200 = s_results['percent_finer'][-1] / 100.0
     h_results['percent_finer'] = h_results['percent_finer'] * f200
-    
-    # 3. Combine Data
-    combined = sp.process_combined_data(sieve_data=s_results, hydro_data=h_results)
     
     # 4. Get Parameters
     d10 = sp.grain_d10(combined)

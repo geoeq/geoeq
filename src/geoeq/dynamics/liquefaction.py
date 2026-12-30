@@ -25,6 +25,8 @@ References
 
 from __future__ import annotations
 
+import warnings
+
 import numpy as np
 
 from geoeq.core.validation import check_positive, check_non_negative
@@ -34,7 +36,8 @@ from geoeq.core.validation import check_positive, check_non_negative
 # 1. Depth-reduction factor rd
 # -----------------------------------------------------------------
 def depth_reduction(z: float, method: str = "idriss_1999",
-                     Mw: float = 7.5) -> float:
+                     Mw: float = 7.5, amax: float = None,
+                     Vs12: float = None) -> float:
     """Stress-reduction factor rd that accounts for the flexibility of the
     soil column under earthquake shear stress.
 
@@ -45,9 +48,17 @@ def depth_reduction(z: float, method: str = "idriss_1999",
     method : str
         'liao_whitman_1986' -- simple bilinear (deprecated by NCEER).
         'idriss_1999'       -- magnitude-dependent (NCEER-recommended).
-        'cetin_2004'        -- empirical, magnitude-dependent.
+        'cetin_2004'        -- empirical; also needs ``amax`` and ``Vs12``.
+        The first is for depths to 30 m and the second to 34 m; deeper
+        gives a warning, because rd keeps falling and is then too low.
     Mw : float
         Moment magnitude (only used by idriss_1999/cetin).
+    amax : float, optional
+        Peak ground acceleration as a fraction of g. Required for
+        'cetin_2004', not used otherwise.
+    Vs12 : float, optional
+        Average shear-wave velocity of the top 12 m (m/s). Required for
+        'cetin_2004', not used otherwise.
 
     Returns
     -------
@@ -55,10 +66,16 @@ def depth_reduction(z: float, method: str = "idriss_1999",
 
     Reference
     ---------
-    Idriss (1999); Youd et al. (2001) Eq. 4.
+    Idriss (1999); Youd et al. (2001) Eq. 4; Cetin et al. (2004).
     """
     check_non_negative(z, "z")
     method = method.lower()
+    limit = {"liao_whitman_1986": 30.0, "idriss_1999": 34.0}.get(method)
+    if limit is not None and z > limit:
+        warnings.warn(
+            f"The '{method}' formula ends at {limit:g} m ({limit / 0.3048:.0f}"
+            " ft). Below that its rd is too low, which is unsafe.",
+            UserWarning, stacklevel=2)
     if method == "liao_whitman_1986":
         if z <= 9.15:
             return float(1 - 0.00765 * z)
@@ -72,12 +89,22 @@ def depth_reduction(z: float, method: str = "idriss_1999",
         rd = np.exp(alpha + beta * Mw)
         return float(rd)
     if method == "cetin_2004":
-        # Cetin et al. (2004) -- depth- and magnitude-dependent.
-        num = (1 + (-23.013 - 2.949 * z + 0.999 * Mw + 0.0525 * z * Mw)
-               / (16.258 + 0.201 * np.exp(0.341 * (-z + 0.0785 * Mw + 7.586))))
-        den = (1 + (-23.013 + 0.999 * Mw)
-               / (16.258 + 0.201 * np.exp(0.341 * (0.0785 * Mw + 7.586))))
-        return float(num / den)
+        # Cetin et al. (2004) -- depth, magnitude, shaking and stiffness.
+        if amax is None or Vs12 is None:
+            raise ValueError(
+                "cetin_2004 requires amax (fraction of g) and Vs12 (m/s).")
+        check_positive(amax, "amax")
+        check_positive(Vs12, "Vs12")
+        top = -23.013 - 2.949 * amax + 0.999 * Mw + 0.0525 * Vs12
+
+        def shape(d):
+            return 1 + top / (16.258 + 0.201 * np.exp(
+                0.341 * (-d + 0.0785 * Vs12 + 7.586)))
+
+        rd = shape(min(z, 20.0)) / shape(0.0)
+        if z > 20.0:  # linear continuation below 20 m
+            rd -= 0.0046 * (z - 20.0)
+        return float(rd)
     raise ValueError("method must be one of 'liao_whitman_1986', "
                      "'idriss_1999', or 'cetin_2004'.")
 
@@ -227,6 +254,8 @@ def magnitude_scaling_factor(Mw: float,
     * **nceer**:        MSF = (10^2.24)/Mw^2.56 (Youd et al. 2001 Eq. 24)
     * **boulanger_idriss_2014**:
         MSF = 1 + (MSFmax - 1)*(8.64 * exp(-Mw/4) - 1.325)
+        with MSFmax = 1.8, which is for dense sand only. In looser soil it
+        is lower, so below Mw 7.5 this MSF is too high and gives a warning.
 
     Reference
     ---------
@@ -239,7 +268,12 @@ def magnitude_scaling_factor(Mw: float,
     if method in ("nceer", "youd_2001"):
         return float(10 ** 2.24 / Mw ** 2.56)
     if method in ("boulanger_idriss_2014", "bi2014"):
-        MSF_max = 1.8  # for sands
+        MSF_max = 1.8  # for dense sand
+        if Mw < 7.5:
+            warnings.warn(
+                "This MSF uses the upper limit of 1.8, for dense sand. For "
+                "loose sand and clay it is too high, which is unsafe.",
+                UserWarning, stacklevel=2)
         return float(1 + (MSF_max - 1) * (8.64 * np.exp(-Mw / 4) - 1.325))
     raise ValueError(
         "method must be 'idriss_1999', 'nceer', or 'boulanger_idriss_2014'.")

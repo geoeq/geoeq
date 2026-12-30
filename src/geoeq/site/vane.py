@@ -78,7 +78,7 @@ def vane_su(
     --------
     >>> from geoeq.site.vane import vane_su
     >>> round(vane_su(T=0.012, D=0.065, H=0.130), 1)
-    20.9
+    11.9
     """
     T_arr = np.asarray(T, dtype=float)
     check_non_negative(T_arr, "T")
@@ -140,7 +140,7 @@ def vane_correction(
     --------
     >>> from geoeq.site.vane import vane_correction
     >>> round(vane_correction(Su_fvt=50, PI=40), 1)
-    38.2
+    41.7
     """
     Su = np.asarray(Su_fvt, dtype=float)
     pi = np.asarray(PI, dtype=float)
@@ -197,7 +197,7 @@ def vane_remolded(
     --------
     >>> from geoeq.site.vane import vane_remolded
     >>> res = vane_remolded(T_peak=0.015, T_remolded=0.003, D=0.065, H=0.130)
-    >>> res['sensitivity']
+    >>> round(res['sensitivity'], 1)
     5.0
     """
     check_non_negative(T_peak, "T_peak")

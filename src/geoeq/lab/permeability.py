@@ -124,7 +124,7 @@ def falling_head(
     >>> from geoeq.lab.permeability import falling_head
     >>> k = falling_head(a=1.0, L=15, A=30, h1=100, h2=50, t=600)
     >>> round(k, 7)
-    5.78e-04
+    0.0005776
     """
     check_positive(a, "a")
     check_positive(L, "L")
@@ -147,6 +147,9 @@ def permeability_plot(
     test_type: str = "constant",
     ax=None,
     save_as: Optional[str] = None,
+    A: Optional[float] = None,
+    a: Optional[float] = None,
+    L: Optional[float] = None,
 ) -> Dict:
     r"""
     Plot permeability test data.
@@ -154,10 +157,13 @@ def permeability_plot(
     For constant-head: plots Q vs hydraulic gradient i.
     For falling-head: plots ln(h) vs time.
 
+    The slope of the fitted line gives k once the specimen size is known:
+    k = slope / A (constant head), k = -slope · a · L / A (falling head).
+
     Parameters
     ----------
     Q_values : array_like, optional
-        Flow volumes (cm³) — for constant-head.
+        Flow rates (cm³/s) — for constant-head.
     head_gradient : array_like, optional
         Hydraulic gradients — for constant-head.
     time_values : array_like, optional
@@ -167,19 +173,38 @@ def permeability_plot(
     test_type : {'constant', 'falling'}, default ``'constant'``
     ax : matplotlib.axes.Axes, optional
     save_as : str, optional
+    A : float, optional
+        Cross-sectional area of the specimen (cm²).
+    a : float, optional
+        Cross-sectional area of the standpipe (cm²) — falling-head only.
+    L : float, optional
+        Length of the specimen (cm) — falling-head only.
 
     Returns
     -------
     dict
-        ``'ax'`` : Axes, ``'k'`` : float (slope-derived k estimate).
+        ``'ax'`` : Axes, ``'slope'`` : float (of the fitted line), and
+        ``'k'`` : float (cm/s), or ``None`` if the specimen size is missing.
 
     Examples
     --------
     >>> from geoeq.lab.permeability import permeability_plot
     >>> res = permeability_plot(Q_values=[10, 20, 30],
-    ...     head_gradient=[1.0, 2.0, 3.0], test_type='constant')
+    ...     head_gradient=[1.0, 2.0, 3.0], test_type='constant', A=100)
+    >>> round(res['k'], 3)
+    0.1
     """
     import matplotlib.pyplot as plt
+
+    if test_type == "constant" and (a is not None or L is not None):
+        raise ValueError("a and L only apply to the falling-head test.")
+    if test_type == "falling":
+        given = [v is not None for v in (a, L, A)]
+        if any(given) and not all(given):
+            raise ValueError("The falling-head test needs a, L and A for k.")
+    for value, name in ((A, "A"), (a, "a"), (L, "L")):
+        if value is not None:
+            check_positive(value, name)
 
     if ax is None:
         fig, ax = plt.subplots(figsize=(8, 6))
@@ -199,7 +224,9 @@ def permeability_plot(
         i_fit = np.linspace(0, float(i.max()) * 1.2, 100)
         ax.plot(i_fit, np.polyval(coeffs, i_fit), "r-", linewidth=2)
 
-        k_est = float(coeffs[0])
+        slope = float(coeffs[0])
+        if A is not None:
+            k_est = slope / A
         ax.set_xlabel("Hydraulic Gradient i", fontweight="bold")
         ax.set_ylabel("Flow Rate Q (cm³/s)", fontweight="bold")
         ax.set_title("Constant-Head Permeability Test", fontweight="bold")
@@ -219,7 +246,9 @@ def permeability_plot(
         ax.set_xlabel("Time (s)", fontweight="bold")
         ax.set_ylabel("ln(h)", fontweight="bold")
         ax.set_title("Falling-Head Permeability Test", fontweight="bold")
-        k_est = float(-coeffs[0])
+        slope = float(coeffs[0])
+        if A is not None:
+            k_est = -slope * a * L / A
 
     else:
         raise ValueError(f"test_type must be 'constant' or 'falling', got '{test_type}'.")
@@ -229,4 +258,4 @@ def permeability_plot(
     if save_as:
         plt.savefig(save_as, bbox_inches="tight", dpi=300)
 
-    return {"ax": ax, "k": k_est}
+    return {"ax": ax, "k": k_est, "slope": slope}
