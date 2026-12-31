@@ -364,6 +364,10 @@ Pull requests are welcome, corrections most of all. [CONTRIBUTING.md](https://gi
 - **Feature request?** Open an issue tagged `enhancement` with the use case.
 - **Using GeoEq in research or teaching?** Open an issue tagged `usage` — we'd love to hear about it.
 
+### Contributors
+
+- [Mikhail Nezhinsky](https://github.com/Nezhinskiy) reported nine formula errors with sources and worked checks, which led to the review behind 0.2.0 ([issue 5](https://github.com/geoeq/geoeq/issues/5)).
+
 ---
 
 ## Citation
